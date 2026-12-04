@@ -1,0 +1,18 @@
+struct Vec2 { int x; int y; };
+struct Ball { Vec2 position; Vec2 velocity; int radius; };
+Ball ball;
+const int SUBSTEPS = 4;
+
+procedure update_ball() {
+    Ball before = ball;
+    Vec2 position;
+    Vec2 velocity;
+    unpack { position: position, velocity: velocity } = before;
+    ball.position = Vec2 {
+        x: position.x + velocity.x / SUBSTEPS,
+        y: position.y + velocity.y / SUBSTEPS
+    };
+    (ball.position, ball.velocity) = (position, velocity);
+}
+
+update_ball();

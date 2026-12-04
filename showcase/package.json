@@ -1,0 +1,27 @@
+{
+  "name": "facio-breakout-showcase",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "preview:nested": "vite preview --host 127.0.0.1 --port 15174 --strictPort --base /dist/",
+    "build": "bash ../.github/workflows/test-scripts/package-showcase.sh",
+    "build:site": "tsc --noEmit && vite build --mode publish",
+    "test:vm": "node --test ../tests/wasm-node/*.test.mjs",
+    "test:e2e": "bash ../.github/workflows/test-scripts/test-web-e2e.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

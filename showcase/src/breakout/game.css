@@ -1,0 +1,32 @@
+.game-panel {
+  position: absolute;
+  display: grid;
+  grid-template-areas: "stage sidebar";
+  align-items: center;
+}
+.game-stage { grid-area: stage; display: grid; place-items: center; }
+.game-canvas {
+  display: block;
+  border: 1px solid var(--border-board);
+  border-radius: 8px;
+  background: var(--surface-board);
+}
+.game-stage:hover .game-canvas { border-color: var(--border-board-hover); }
+.game-sidebar { grid-area: sidebar; position: relative; align-self: stretch; min-width: 0; }
+.game-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.game-brand-row .eyebrow { letter-spacing: .09em; white-space: nowrap; }
+.github-link { position: relative; flex-shrink: 0; color: var(--text-github); line-height: 0; transition: color .15s ease; }
+.github-link:hover, .github-link:focus-visible { color: var(--text-github-hover); }
+.github-tooltip { position: absolute; right: 0; z-index: 3; padding: 8px 10px; border: 1px solid var(--border-tooltip); border-radius: 6px; background: var(--surface-tooltip); color: var(--text-tooltip); font-size: 13px; line-height: 1.2; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-4px); transition: opacity .15s ease, transform .15s ease, visibility .15s ease; }
+.github-link:hover .github-tooltip, .github-link:focus-visible .github-tooltip { opacity: 1; visibility: visible; transform: translateY(0); }
+.game-heading h1 { line-height: 1; margin: 10px 0 0; }
+.game-heading .eyebrow { margin: 0; }
+.game-state { position: absolute; left: 0; right: 0; }
+.game-phase { color: var(--text-phase); font-size: 1.5em; font-weight: 750; margin: 0 0 8px; }
+.game-message { min-height: 2.8em; margin: 0; color: var(--text-message); line-height: 1.4; }
+.game-keymap { position: absolute; left: 0; display: grid; }
+.game-keymap > div { display: flex; flex-direction: column; align-items: center; gap: .5em; min-width: 0; color: var(--text-key-label); text-align: center; }
+.game-keymap button { display: inline-grid; place-items: center; padding: 4px 10px; border: 1px solid var(--border-key); border-radius: 7px; color: var(--text-key); background: var(--surface-key); font: inherit; font-weight: 700; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
+.game-keymap button:hover, .game-keymap button:focus-visible { color: var(--text-key-hover); background: var(--surface-key-hover); border-color: var(--border-key-hover); }
+.game-keymap small { display: block; color: var(--text-key-help); }
+.game-test-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

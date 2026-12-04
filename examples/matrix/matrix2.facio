@@ -1,0 +1,189 @@
+// General 2x2 matrix multiplication over U128 modulo 2^128.
+// Each U128 is four signed Int32 words, least-significant first.
+struct U128 {
+    int w0;
+    int w1;
+    int w2;
+    int w3;
+};
+
+struct Matrix2 {
+    U128 m00;
+    U128 m01;
+    U128 m10;
+    U128 m11;
+};
+
+input int a[16];
+input int b[16];
+input int alias_mode;
+output int out[16];
+
+Matrix2 left_matrix;
+Matrix2 right_matrix;
+Matrix2 matrix_result;
+U128 add_result;
+U128 mul_result;
+U128 shift_result;
+int carry;
+int word_result;
+int half_result;
+
+procedure add_word(int x, int y) {
+    int incoming = carry;
+    int partial = x + y;
+    int next_carry = 0;
+    if (x < 0 && y < 0) {
+        next_carry = 1;
+    } else if ((x < 0 || y < 0) && partial >= 0) {
+        next_carry = 1;
+    }
+    if (incoming == 1 && partial == -1) {
+        next_carry = 1;
+    }
+    word_result = partial + incoming;
+    carry = next_carry;
+}
+
+procedure add_u128(U128 x, U128 y) {
+    int r0;
+    int r1;
+    int r2;
+    int r3;
+    carry = 0;
+    add_word(x.w0, y.w0); r0 = word_result;
+    add_word(x.w1, y.w1); r1 = word_result;
+    add_word(x.w2, y.w2); r2 = word_result;
+    add_word(x.w3, y.w3); r3 = word_result;
+    add_result = U128 { w0: r0, w1: r1, w2: r2, w3: r3 };
+}
+
+procedure shift_left(U128 value) {
+    int c0 = 0;
+    int c1 = 0;
+    int c2 = 0;
+    if (value.w0 < 0) { c0 = 1; }
+    if (value.w1 < 0) { c1 = 1; }
+    if (value.w2 < 0) { c2 = 1; }
+    shift_result = U128 {
+        w0: value.w0 * 2,
+        w1: value.w1 * 2 + c0,
+        w2: value.w2 * 2 + c1,
+        w3: value.w3 * 2 + c2
+    };
+}
+
+procedure half_word(int value) {
+    if (value >= 0) {
+        half_result = value / 2;
+    } else {
+        half_result = value / 2 + -2147483648;
+        if (value % 2 != 0) { half_result -= 1; }
+    }
+}
+
+procedure shift_right(U128 value) {
+    int r0;
+    int r1;
+    int r2;
+    int r3;
+    half_word(value.w0); r0 = half_result;
+    half_word(value.w1); r1 = half_result;
+    half_word(value.w2); r2 = half_result;
+    half_word(value.w3); r3 = half_result;
+    if (value.w1 % 2 != 0) { r0 += -2147483648; }
+    if (value.w2 % 2 != 0) { r1 += -2147483648; }
+    if (value.w3 % 2 != 0) { r2 += -2147483648; }
+    shift_result = U128 { w0: r0, w1: r1, w2: r2, w3: r3 };
+}
+
+procedure mul_u128(U128 x, U128 y) {
+    U128 multiplicand = x;
+    U128 multiplier = y;
+    U128 accumulator;
+    int bit = 0;
+    while (bit < 128) {
+        if (multiplier.w0 % 2 != 0) {
+            add_u128(accumulator, multiplicand);
+            accumulator = add_result;
+        }
+        shift_left(multiplicand);
+        multiplicand = shift_result;
+        shift_right(multiplier);
+        multiplier = shift_result;
+        bit += 1;
+    }
+    mul_result = accumulator;
+}
+
+procedure multiply_matrix(Matrix2 x, Matrix2 y) {
+    U128 p00;
+    U128 p01;
+    U128 p02;
+    U128 p03;
+    U128 p10;
+    U128 p11;
+    U128 p12;
+    U128 p13;
+    U128 c00;
+    U128 c01;
+    U128 c10;
+    U128 c11;
+
+    mul_u128(x.m00, y.m00); p00 = mul_result;
+    mul_u128(x.m01, y.m10); p01 = mul_result;
+    mul_u128(x.m00, y.m01); p02 = mul_result;
+    mul_u128(x.m01, y.m11); p03 = mul_result;
+    mul_u128(x.m10, y.m00); p10 = mul_result;
+    mul_u128(x.m11, y.m10); p11 = mul_result;
+    mul_u128(x.m10, y.m01); p12 = mul_result;
+    mul_u128(x.m11, y.m11); p13 = mul_result;
+
+    add_u128(p00, p01); c00 = add_result;
+    add_u128(p02, p03); c01 = add_result;
+    add_u128(p10, p11); c10 = add_result;
+    add_u128(p12, p13); c11 = add_result;
+    matrix_result = Matrix2 { m00: c00, m01: c01, m10: c10, m11: c11 };
+}
+
+left_matrix = Matrix2 {
+    m00: U128 { w0: a[0], w1: a[1], w2: a[2], w3: a[3] },
+    m01: U128 { w0: a[4], w1: a[5], w2: a[6], w3: a[7] },
+    m10: U128 { w0: a[8], w1: a[9], w2: a[10], w3: a[11] },
+    m11: U128 { w0: a[12], w1: a[13], w2: a[14], w3: a[15] }
+};
+right_matrix = Matrix2 {
+    m00: U128 { w0: b[0], w1: b[1], w2: b[2], w3: b[3] },
+    m01: U128 { w0: b[4], w1: b[5], w2: b[6], w3: b[7] },
+    m10: U128 { w0: b[8], w1: b[9], w2: b[10], w3: b[11] },
+    m11: U128 { w0: b[12], w1: b[13], w2: b[14], w3: b[15] }
+};
+if (alias_mode == 0) {
+    multiply_matrix(left_matrix, right_matrix);
+} else if (alias_mode == 1) {
+    matrix_result = left_matrix;
+    multiply_matrix(matrix_result, right_matrix);
+} else if (alias_mode == 2) {
+    matrix_result = right_matrix;
+    multiply_matrix(left_matrix, matrix_result);
+} else {
+    trap();
+}
+out[0] = matrix_result.m00.w0;
+out[1] = matrix_result.m00.w1;
+out[2] = matrix_result.m00.w2;
+out[3] = matrix_result.m00.w3;
+out[4] = matrix_result.m01.w0;
+out[5] = matrix_result.m01.w1;
+out[6] = matrix_result.m01.w2;
+out[7] = matrix_result.m01.w3;
+out[8] = matrix_result.m10.w0;
+out[9] = matrix_result.m10.w1;
+out[10] = matrix_result.m10.w2;
+out[11] = matrix_result.m10.w3;
+out[12] = matrix_result.m11.w0;
+out[13] = matrix_result.m11.w1;
+out[14] = matrix_result.m11.w2;
+out[15] = matrix_result.m11.w3;
+present();
+halt();

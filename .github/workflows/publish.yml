@@ -1,0 +1,86 @@
+name: Publish FacIO Breakout Showcase
+
+on:
+  push:
+    branches:
+      - '**'
+      - '!showcase'
+    paths:
+      - 'compiler/**'
+      - 'runtime/**'
+      - 'machine-spec/**'
+      - 'cmake/**'
+      - 'examples/**'
+      - 'showcase/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/publish.yml'
+      - '.github/workflows/test-scripts/**'
+  create:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: facio-showcase-publish
+  cancel-in-progress: false
+
+jobs:
+  showcase:
+    if: github.ref_name != 'showcase' && (github.event_name != 'create' || github.event.ref_type == 'branch')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ flex bison python3 git
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: showcase/package-lock.json
+      - name: Install Emscripten 7.0.1
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git .deps/emsdk
+          .deps/emsdk/emsdk install 7.0.1
+          .deps/emsdk/emsdk activate 7.0.1
+      - name: Build Native compiler and test fixtures
+        run: |
+          cmake --preset native
+          cmake --build --preset native --parallel 4
+      - name: Build WASM Runner variants and example images
+        run: |
+          bash .github/workflows/test-scripts/build-wasm.sh release
+          bash .github/workflows/test-scripts/build-wasm.sh debug
+          bash .github/workflows/test-scripts/build-sample.sh
+      - name: Test WASM machine directly in Node
+        run: npm --prefix showcase run test:vm
+      - name: Install showcase dependencies and Chromium
+        run: |
+          npm ci --prefix showcase
+          PLAYWRIGHT_BROWSERS_PATH="$PWD/.deps/playwright-browsers" \
+            showcase/node_modules/.bin/playwright install --with-deps chromium
+      - name: Build and test Breakout game page
+        env:
+          VITE_GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          npm --prefix showcase run build
+          bash .github/workflows/test-scripts/test-web-e2e.sh --reporter=dot
+      - name: Package verified dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: facio-breakout-showcase-dist
+          path: showcase/dist/
+          if-no-files-found: error
+      - name: Publish dist to orphan showcase branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: showcase
+          publish_dir: ./showcase/dist
+          force_orphan: true
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'
+          commit_message: 'showcase: publish ${{ github.sha }}'

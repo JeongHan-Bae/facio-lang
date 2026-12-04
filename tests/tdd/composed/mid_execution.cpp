@@ -1,0 +1,393 @@
+#define TINY_TEST_MAIN
+#include <jh/test/tiny_test/tiny_test.hpp>
+#include "adapters/flex_bison/flex_scanner.hpp"
+#include "adapters/flex_bison/bison_parser.hpp"
+#include "implementations/semantic_ast/builder.hpp"
+#include "implementations/ir_generation/generator.hpp"
+#include "implementations/lowering/mid_lowering.hpp"
+#include "implementations/lowering/mid_executor.hpp"
+
+#include <string>
+#include <string_view>
+
+namespace tests {
+namespace tt = jh::test::tiny_test;
+using facio::compiler::implementations::MidExecutor;
+using facio::compiler::implementations::MidExecutionError;
+using facio::compiler::implementations::MidExecutionState;
+using facio::compiler::implementations::MidValue;
+
+MidExecutor::LoadResult load(std::string_view text) {
+    const std::string source(text);
+    auto tokens = facio::compiler::adapters::FlexScanner::scan(source);
+    if (!tokens) return jh::meta::unexpected{MidExecutionError::invalid_ir};
+    auto parsed = facio::compiler::adapters::BisonParser{}.parse(*tokens);
+    if (!parsed) return jh::meta::unexpected{MidExecutionError::invalid_ir};
+    auto typed = facio::compiler::implementations::SemanticAstBuilder{}.build(std::move(*parsed));
+    if (!typed) return jh::meta::unexpected{MidExecutionError::invalid_ir};
+    auto high = facio::compiler::implementations::HighIrGenerator{}.generate(*typed);
+    if (!high) return jh::meta::unexpected{MidExecutionError::invalid_ir};
+    auto mid = facio::compiler::implementations::MidLowering{}.lower(std::move(*high));
+    if (!mid) return jh::meta::unexpected{MidExecutionError::invalid_ir};
+    return MidExecutor::load(std::move(*mid));
+}
+
+const MidValue* output(const MidExecutor& machine, std::string_view name) {
+    for (const auto& [key, value] : machine.last_snapshot().outputs)
+        if (key == name) return &value;
+    return nullptr;
+}
+
+const MidValue* field(const MidValue& value, std::string_view name) {
+    for (const auto& [key, child] : value.fields)
+        if (key == name) return &child;
+    return nullptr;
+}
+
+void basic_suspend_and_resume() {
+    auto machine = load("output int x; x = 1; present(); x = 2; present();");
+    tt::expect(bool(machine), "source reaches executable middle IR");
+    if (!machine) return;
+    auto first = machine->run(100);
+    const auto* one = output(*machine, "x");
+    tt::expect(first && *first == MidExecutionState::presented && one && one->scalar == 1,
+               "first complete output snapshot is 1");
+    const auto historical = machine->last_snapshot();
+    auto second = machine->run(100);
+    const auto* two = output(*machine, "x");
+    tt::expect(second && *second == MidExecutionState::presented && two && two->scalar == 2,
+               "resume reaches next present without replaying first assignment");
+    tt::expect(historical.outputs.size() == 1 && historical.outputs[0].second.scalar == 1,
+               "previously delivered frame remains independent of later output writes");
+    auto end = machine->run(100);
+    tt::expect(end && *end == MidExecutionState::halted, "natural EOF halts");
+    auto reset = machine->reset();
+    tt::expect(reset && machine->pc() == 0 && machine->last_snapshot().outputs.empty() &&
+               machine->storage()[0].scalar == 0 && historical.outputs.size() == 1 &&
+               historical.outputs[0].second.scalar == 1,
+               "reset clears guest state while Host-owned historical frame remains unchanged");
+}
+
+void l1_projection_trap() {
+    auto machine = load("struct Pair { int x; int y; }; output int result; int divisor; "
+        "result = Pair { x: 3, y: 1 / divisor }.x;");
+    tt::expect(bool(machine), "L1 source lowers");
+    if (!machine) return;
+    auto result = machine->run(100);
+    tt::expect(!result && result.error() == MidExecutionError::division_by_zero,
+               "unselected record field still traps");
+    tt::expect(machine->storage()[0].scalar == 0, "target remains unchanged after construction trap");
+}
+
+void l2_left_trap_and_short_circuit() {
+    auto machine = load("struct Pair { int x; int y; }; input int divisor; output bool result; "
+        "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
+    // Host-visible bool is forbidden; this form must fail before execution.
+    tt::expect(!machine, "host-visible bool is statically rejected");
+    machine = load("struct Pair { int x; int y; }; input int divisor; output int result; "
+        "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0);");
+    tt::expect(!machine, "int/bool assignment remains strict");
+    machine = load("struct Pair { int x; int y; }; input int divisor; bool result; "
+        "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
+    tt::expect(bool(machine), "L2 valid source lowers");
+    if (!machine) return;
+    auto red = machine->run(100);
+    tt::expect(!red && red.error() == MidExecutionError::division_by_zero,
+               "left construction trap survives short circuit");
+    auto safe = load("struct Pair { int x; int y; }; input int divisor; bool result; "
+        "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
+    if (!safe) { tt::expect(false, "safe L2 source loads"); return; }
+    auto input = safe->submit_input(0, MidValue{0, 1});
+    tt::expect(bool(input), "host provides nonzero divisor");
+    auto green = safe->run(100);
+    tt::expect(green && *green == MidExecutionState::presented && safe->storage()[1].scalar == 0,
+               "left normal false skips right divide-by-zero");
+    auto or_case = load("bool result; result = true || (1 / 0); present();");
+    if (!or_case) { tt::expect(false, "OR source lowers"); return; }
+    auto or_state = or_case->run(100);
+    tt::expect(or_state && *or_state == MidExecutionState::presented &&
+               or_case->storage()[0].scalar == 1,
+               "true OR skips right divide-by-zero in explicit value flow");
+}
+
+void l3_overlap_before_rhs() {
+    auto machine = load("input int i; input int j; input int divisor; output int data[2]; "
+        "(data[i], data[j]) = (1, 1 / divisor);");
+    tt::expect(bool(machine), "L3 source lowers");
+    if (!machine) return;
+    auto result = machine->run(100);
+    tt::expect(!result && result.error() == MidExecutionError::target_overlap,
+               "overlap error precedes right-side divide-by-zero");
+    tt::expect(machine->last_trap() && machine->last_trap()->conflicting_target_a &&
+               machine->last_trap()->conflicting_target_b &&
+               machine->last_trap()->conflicting_target_a->begin !=
+                   machine->last_trap()->conflicting_target_b->begin,
+               "overlap trap retains assignment and both conflicting source targets");
+    tt::expect(machine->storage()[3].elements[0].scalar == 0,
+               "overlap leaves output array unchanged");
+    auto third_bounds = load("input int i; input int j; input int k; output int data[2]; "
+        "(data[i], data[j], data[k]) = (1, 2, 3);");
+    if (!third_bounds) { tt::expect(false, "three-target source lowers"); return; }
+    tt::expect(bool(third_bounds->submit_input(2, MidValue{0, 2})), "third index set out of bounds");
+    auto priority = third_bounds->run(100);
+    tt::expect(!priority && priority.error() == MidExecutionError::array_bounds,
+               "all target locations finish before disjointness check");
+}
+
+void l4_partial_commit() {
+    auto machine = load("output int x; output int y; int divisor; "
+        "x = 1; (x,y) = (2, 1 / divisor);");
+    tt::expect(bool(machine), "L4 source lowers");
+    if (!machine) return;
+    auto result = machine->run(100);
+    tt::expect(!result && result.error() == MidExecutionError::division_by_zero,
+               "later right value traps");
+    tt::expect(machine->storage()[0].scalar == 1 && machine->storage()[1].scalar == 0,
+               "current assignment rolls back while earlier statement stays committed");
+}
+
+void l5_snapshot_values() {
+    auto machine = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");
+    tt::expect(bool(machine), "L5 array source lowers");
+    if (!machine) return;
+    auto state = machine->run(100);
+    const auto* array = output(*machine, "a");
+    tt::expect(state && *state == MidExecutionState::presented && array &&
+               array->elements.size() == 3 && array->elements[0].scalar == 2 &&
+               array->elements[1].scalar == 2 && array->elements[2].scalar == 2,
+               "repeat value reads old a[0] once before whole-value commit");
+    auto swapped = load("struct Pair { int x; int y; }; output Pair p; "
+        "p = Pair { x: 1, y: 2 }; unpack { x:p.y, y:p.x } = p; present();");
+    tt::expect(bool(swapped), "L5 unpack source lowers");
+    if (!swapped) return;
+    state = swapped->run(100);
+    const auto* pair = output(*swapped, "p");
+    const auto* x = pair ? field(*pair, "x") : nullptr;
+    const auto* y = pair ? field(*pair, "y") : nullptr;
+    tt::expect(state && *state == MidExecutionState::presented && x && y &&
+               x->scalar == 2 && y->scalar == 1, "unpack swap uses source snapshot");
+    auto arrays = load("output int a[2]; output int b[2]; "
+        "a = [1,2]; b = [3,4]; (a,b) = (b,a); present();");
+    if (!arrays) { tt::expect(false, "array swap source lowers"); return; }
+    state = arrays->run(100);
+    const auto* a = output(*arrays, "a");
+    const auto* b = output(*arrays, "b");
+    tt::expect(state && *state == MidExecutionState::presented && a && b &&
+               a->elements.size() == 2 && b->elements.size() == 2 &&
+               a->elements[0].scalar == 3 && b->elements[0].scalar == 1,
+               "whole-array parallel swap uses both old snapshots");
+}
+
+void l6_procedure_lifecycle() {
+    auto machine = load("output int x; procedure f() { int local = 0; local += 1; "
+        "present(); local += 1; x = local; } f(); f(); halt();");
+    tt::expect(bool(machine), "L6 source lowers");
+    if (!machine) return;
+    auto first = machine->run(100);
+    tt::expect(first && *first == MidExecutionState::presented, "first call suspends");
+    auto second = machine->run(100);
+    const auto* x = output(*machine, "x");
+    tt::expect(second && *second == MidExecutionState::presented && x && x->scalar == 2,
+               "resumption keeps local; next call starts a new local lifetime");
+    auto final = machine->run(100);
+    tt::expect(final && *final == MidExecutionState::halted && machine->storage()[0].scalar == 2,
+               "second call reinitializes local before final halt");
+    auto callee_halt = load("output int x; procedure f() { halt(); } f(); x = 1;");
+    if (!callee_halt) { tt::expect(false, "callee halt source loads"); return; }
+    auto stopped = callee_halt->run(100);
+    tt::expect(stopped && *stopped == MidExecutionState::halted && callee_halt->storage()[0].scalar == 0,
+               "callee halt terminates program rather than returning");
+}
+
+void l7_bounds_and_paths() {
+    auto bounds = load("input int i; output int data[2]; data[i] = 1;");
+    tt::expect(bool(bounds), "L7 bounds source lowers");
+    if (!bounds) return;
+    auto input = bounds->submit_input(0, MidValue{0, 2});
+    tt::expect(bool(input), "out-of-range input accepted by host boundary");
+    auto red = bounds->run(100);
+    tt::expect(!red && red.error() == MidExecutionError::array_bounds,
+               "array's own bound checked before address use");
+    auto paths = load("struct Pair { int x; int y; }; input int i; output Pair data[1]; "
+        "(data[i].x, data[i].y) = (1,2); present();");
+    if (!paths) { tt::expect(false, "L7 path source lowers"); return; }
+    auto green = paths->run(100);
+    const auto* data = output(*paths, "data");
+    const auto* x = data && !data->elements.empty() ? field(data->elements[0], "x") : nullptr;
+    const auto* y = data && !data->elements.empty() ? field(data->elements[0], "y") : nullptr;
+    tt::expect(green && *green == MidExecutionState::presented && x && y &&
+               x->scalar == 1 && y->scalar == 2,
+               "same array element's different fields do not overlap");
+}
+
+void input_versions_and_suspend_priority() {
+    auto machine = load("input int direction; output int x; "
+        "x = direction; yield(); x = direction; present(); x = direction; present();");
+    tt::expect(bool(machine), "versioned input source lowers");
+    if (!machine) return;
+    tt::expect(bool(machine->submit_input(0, MidValue{0, 1})), "first input version submitted");
+    auto first = machine->run(100);
+    tt::expect(first && *first == MidExecutionState::yielded, "yield suspends without relatching");
+    tt::expect(bool(machine->submit_input(0, MidValue{0, 2})), "second input version submitted");
+    auto second = machine->run(100);
+    const auto* before = output(*machine, "x");
+    tt::expect(second && *second == MidExecutionState::presented && before && before->scalar == 1,
+               "new pending input does not leak into active tick after yield");
+    auto third = machine->run(100);
+    const auto* after = output(*machine, "x");
+    tt::expect(third && *third == MidExecutionState::presented && after && after->scalar == 2,
+               "new version is latched after present boundary");
+
+    auto waiting = load("input int direction; output int x; wait_input(); x = direction; present();");
+    if (!waiting) { tt::expect(false, "wait_input source lowers"); return; }
+    auto blocked = waiting->run(100);
+    tt::expect(blocked && *blocked == MidExecutionState::waiting_input,
+               "wait_input blocks until a newer version exists");
+    tt::expect(bool(waiting->submit_input(0, MidValue{0, 3})), "new input version submitted");
+    auto resumed = waiting->run(100);
+    const auto* resumed_x = output(*waiting, "x");
+    tt::expect(resumed && *resumed == MidExecutionState::presented && resumed_x && resumed_x->scalar == 3,
+               "wait_input resumes with one latched complete version");
+
+    auto grouped = load("input int a; input int b; output int sum; sum = a + b; present();");
+    if (!grouped) { tt::expect(false, "two-input source lowers"); return; }
+    auto batch = grouped->submit_inputs({{0, MidValue{0, 2}}, {1, MidValue{0, 3}}});
+    tt::expect(bool(batch), "host submits both input fields as one version");
+    auto frame = grouped->run(100);
+    const auto* sum = output(*grouped, "sum");
+    tt::expect(frame && *frame == MidExecutionState::presented && sum && sum->scalar == 5,
+               "whole input batch latches at start of tick");
+    auto latest = load("input int direction; output int x; yield(); wait_input(); x = direction; present();");
+    if (!latest) { tt::expect(false, "latest pending version source lowers"); return; }
+    auto yielded = latest->run(100);
+    tt::expect(yielded && *yielded == MidExecutionState::yielded, "initial yield keeps input version");
+    tt::expect(bool(latest->submit_input(0, MidValue{0, 10})) &&
+               bool(latest->submit_input(0, MidValue{0, 11})) &&
+               bool(latest->submit_input(0, MidValue{0, 12})),
+               "three complete versions submitted before wait executes");
+    auto newest = latest->run(100);
+    const auto* newest_x = output(*latest, "x");
+    tt::expect(newest && *newest == MidExecutionState::presented && newest_x && newest_x->scalar == 12,
+               "wait_input consumes latest pending complete snapshot without requiring later submission");
+}
+
+void middle_budget_slices() {
+    auto machine = load("output int x; x = 1; x += 1; present(); x += 1; present();");
+    tt::expect(bool(machine), "budget source lowers");
+    if (!machine) return;
+    std::vector<std::int32_t> frames;
+    bool halted = false;
+    for (int i = 0; i < 30; ++i) {
+        auto state = machine->run(1);
+        tt::expect(bool(state), "single middle instruction executes without error");
+        if (!state) return;
+        if (*state == MidExecutionState::presented) {
+            const auto* x = output(*machine, "x");
+            if (x) frames.push_back(x->scalar);
+        }
+        if (*state == MidExecutionState::halted) { halted = true; break; }
+    }
+    tt::expect(halted && frames == std::vector<std::int32_t>{2, 3},
+               "middle-instruction budget cuts preserve frame sequence and final halt");
+}
+
+void nested_control_priority() {
+    auto machine = load("output int x; int i; "
+        "while (i < 4) { i += 1; "
+        "  if (i == 1) { continue; } "
+        "  else if (i == 3) { break; } "
+        "  else { x += i; } "
+        "} present();");
+    tt::expect(bool(machine), "nested control source lowers");
+    if (!machine) return;
+    auto state = machine->run(100);
+    const auto* x = output(*machine, "x");
+    tt::expect(state && *state == MidExecutionState::presented && x && x->scalar == 2,
+               "continue rechecks condition; else-if break skips later update");
+}
+
+void terminal_trap_and_zero_budget() {
+    auto ready = load("input int value; output int x; x = value; present();");
+    tt::expect(bool(ready), "zero-budget input source lowers");
+    if (ready) {
+        tt::expect(bool(ready->submit_input(0, MidValue{0, 3})), "pending input submitted");
+        const auto initial_pc = ready->pc();
+        auto idle = ready->run(0);
+        tt::expect(idle && *idle == MidExecutionState::budget_exhausted &&
+                   ready->pc() == initial_pc && ready->storage()[0].scalar == 0,
+                   "run(0) leaves a nonzero pending input unlatched");
+        auto active = ready->run(100);
+        const auto* x = output(*ready, "x");
+        tt::expect(active && *active == MidExecutionState::presented && x && x->scalar == 3,
+                   "first positive budget latches pending input exactly once");
+    }
+    auto machine = load("input int divisor; output int x; x = 1 / divisor; present();");
+    tt::expect(bool(machine), "terminal-state source lowers");
+    if (!machine) return;
+    tt::expect(bool(machine->submit_input(0, MidValue{0, 0})), "zero divisor version submitted");
+    const auto before = machine->pc();
+    auto zero = machine->run(0);
+    tt::expect(zero && *zero == MidExecutionState::budget_exhausted && machine->pc() == before &&
+               machine->storage()[0].scalar == 0 && !machine->last_trap(),
+               "run(0) neither latches input nor executes or traps");
+    auto first = machine->run(100);
+    tt::expect(!first && first.error() == MidExecutionError::division_by_zero &&
+               machine->last_trap() && machine->last_trap()->reason == MidExecutionError::division_by_zero,
+               "first language trap becomes persistent terminal state");
+    if (!machine->last_trap()) return;
+    const auto origin = machine->last_trap()->source;
+    const auto stopped_pc = machine->pc();
+    tt::expect(origin.end > origin.begin, "trap stores exact failing expression source span");
+    tt::expect(bool(machine->submit_input(0, MidValue{0, 2})), "new version may remain pending after trap");
+    auto repeated_zero = machine->run(0);
+    auto repeated_one = machine->run(1);
+    auto repeated_many = machine->run(100);
+    tt::expect(!repeated_zero && !repeated_one && !repeated_many &&
+               repeated_zero.error() == MidExecutionError::division_by_zero &&
+               repeated_one.error() == MidExecutionError::division_by_zero &&
+               repeated_many.error() == MidExecutionError::division_by_zero &&
+               machine->pc() == stopped_pc && machine->last_trap()->source.begin == origin.begin &&
+               machine->storage()[0].scalar == 0 && machine->storage()[1].scalar == 0,
+               "terminal queries do not recompute, write or consume pending input");
+}
+}
+
+template<> struct jh::test::tiny_test::test<"mid basic suspend">
+    : jh::test::tiny_test::test_definition<"mid basic suspend", &tests::basic_suspend_and_resume> {};
+template<> struct jh::test::tiny_test::test<"L1 runtime projection">
+    : jh::test::tiny_test::test_definition<"L1 runtime projection", &tests::l1_projection_trap> {};
+template<> struct jh::test::tiny_test::test<"L2 runtime short circuit">
+    : jh::test::tiny_test::test_definition<"L2 runtime short circuit", &tests::l2_left_trap_and_short_circuit> {};
+template<> struct jh::test::tiny_test::test<"L3 overlap priority">
+    : jh::test::tiny_test::test_definition<"L3 overlap priority", &tests::l3_overlap_before_rhs> {};
+template<> struct jh::test::tiny_test::test<"L4 atomic commit">
+    : jh::test::tiny_test::test_definition<"L4 atomic commit", &tests::l4_partial_commit> {};
+template<> struct jh::test::tiny_test::test<"L5 snapshots">
+    : jh::test::tiny_test::test_definition<"L5 snapshots", &tests::l5_snapshot_values> {};
+template<> struct jh::test::tiny_test::test<"L6 procedure lifecycle">
+    : jh::test::tiny_test::test_definition<"L6 procedure lifecycle", &tests::l6_procedure_lifecycle> {};
+template<> struct jh::test::tiny_test::test<"L7 bounds and paths">
+    : jh::test::tiny_test::test_definition<"L7 bounds and paths", &tests::l7_bounds_and_paths> {};
+template<> struct jh::test::tiny_test::test<"mid input versions">
+    : jh::test::tiny_test::test_definition<"mid input versions", &tests::input_versions_and_suspend_priority> {};
+template<> struct jh::test::tiny_test::test<"mid budget slices">
+    : jh::test::tiny_test::test_definition<"mid budget slices", &tests::middle_budget_slices> {};
+template<> struct jh::test::tiny_test::test<"mid nested control">
+    : jh::test::tiny_test::test_definition<"mid nested control", &tests::nested_control_priority> {};
+template<> struct jh::test::tiny_test::test<"mid sticky trap and zero budget">
+    : jh::test::tiny_test::test_definition<"mid sticky trap and zero budget", &tests::terminal_trap_and_zero_budget> {};
+template<> struct jh::test::tiny_test::session<"mid execution composed"> :
+    jh::test::tiny_test::session_definition<"mid execution composed",
+        jh::test::tiny_test::test<"mid basic suspend">,
+        jh::test::tiny_test::test<"L1 runtime projection">,
+        jh::test::tiny_test::test<"L2 runtime short circuit">,
+        jh::test::tiny_test::test<"L3 overlap priority">,
+        jh::test::tiny_test::test<"L4 atomic commit">,
+        jh::test::tiny_test::test<"L5 snapshots">,
+        jh::test::tiny_test::test<"L6 procedure lifecycle">,
+        jh::test::tiny_test::test<"L7 bounds and paths">,
+        jh::test::tiny_test::test<"mid input versions">,
+        jh::test::tiny_test::test<"mid budget slices">,
+        jh::test::tiny_test::test<"mid nested control">,
+        jh::test::tiny_test::test<"mid sticky trap and zero budget">> {};
+namespace tests { [[maybe_unused]] const tt::session<"mid execution composed"> registered{}; }

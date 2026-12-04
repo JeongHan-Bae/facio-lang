@@ -1,0 +1,12 @@
+input int direction;
+output int answer;
+answer = direction;
+present();
+answer = direction;
+yield();
+answer = direction;
+present();
+wait_input();
+answer = direction;
+present();
+halt();

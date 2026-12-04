@@ -1,0 +1,19 @@
+{
+  "format": "subleq-program",
+  "version": 1,
+  "abi": 1,
+  "machine": {
+    "cell_bits": 32,
+    "memory_cells": 12,
+    "entry_point": 0
+  },
+  "image": [9, 10, 3, 11, 11, -4, 11, 11, -1, 1, 43, 0],
+  "exports": {
+    "result": {
+      "address": 10,
+      "length": 1,
+      "type": "i32",
+      "access": "read"
+    }
+  }
+}

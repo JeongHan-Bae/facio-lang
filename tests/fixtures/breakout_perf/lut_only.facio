@@ -1,0 +1,319 @@
+const int SCALE = 256;
+const int RADIUS = 6 * SCALE;
+const int ROWS = 5;
+const int COLS = 10;
+const int BRICK_COUNT = 50;
+const int PLAYING = 0;
+const int WIN = 1;
+const int LOSE = 2;
+
+struct Vec2 { int x; int y; };
+struct Ball { Vec2 position; Vec2 velocity; int radius; };
+struct Paddle { Vec2 position; int width; int height; };
+struct GameConfig {
+    int coordinate_scale;
+    int screen_width;
+    int screen_height;
+    int brick_rows;
+    int brick_columns;
+    int brick_left;
+    int brick_top;
+    int brick_step_x;
+    int brick_step_y;
+    int brick_width;
+    int brick_height;
+};
+struct Frame {
+    GameConfig config;
+    Ball ball;
+    Paddle paddle;
+    int frame_id;
+    int game_status;
+    int score;
+    int remaining_bricks;
+    int bricks[BRICK_COUNT];
+};
+
+consteval function int integer_sqrt(int target) {
+    int low = 0;
+    int high = RADIUS;
+    while (low < high) {
+        int middle = (low + high + 1) / 2;
+        if (middle * middle <= target) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+consteval function int[RADIUS] generate_sqrt_table() {
+    int table[RADIUS];
+    int d = 0;
+    while (d < RADIUS) {
+        table[d] = integer_sqrt(RADIUS * RADIUS - d * d - 1);
+        d += 1;
+    }
+    return table;
+}
+
+const int sqrt_table[RADIUS] = generate_sqrt_table();
+input int direction;
+output Frame frame;
+
+procedure initialize_frame() {
+    int i = 0;
+    frame.config = GameConfig {
+        coordinate_scale: SCALE,
+        screen_width: 640 * SCALE,
+        screen_height: 480 * SCALE,
+        brick_rows: ROWS,
+        brick_columns: COLS,
+        brick_left: 20 * SCALE,
+        brick_top: 40 * SCALE,
+        brick_step_x: 60 * SCALE,
+        brick_step_y: 24 * SCALE,
+        brick_width: 56 * SCALE,
+        brick_height: 18 * SCALE
+    };
+    frame.ball = Ball {
+        position: Vec2 { x: 320 * SCALE, y: 360 * SCALE },
+        velocity: Vec2 { x: 3 * SCALE, y: -4 * SCALE },
+        radius: RADIUS
+    };
+    frame.paddle = Paddle {
+        position: Vec2 { x: 272 * SCALE, y: 450 * SCALE },
+        width: 96 * SCALE,
+        height: 12 * SCALE
+    };
+    frame.frame_id = 0;
+    frame.game_status = PLAYING;
+    frame.score = 0;
+    frame.remaining_bricks = BRICK_COUNT;
+    while (i < BRICK_COUNT) {
+        frame.bricks[i] = 1;
+        i += 1;
+    }
+}
+
+procedure update_paddle() {
+    if (direction < 0) {
+        frame.paddle.position.x -= 5 * SCALE;
+    } else if (direction > 0) {
+        frame.paddle.position.x += 5 * SCALE;
+    }
+    if (frame.paddle.position.x < 0) {
+        frame.paddle.position.x = 0;
+    }
+    if (frame.paddle.position.x + frame.paddle.width > frame.config.screen_width) {
+        frame.paddle.position.x = frame.config.screen_width - frame.paddle.width;
+    }
+}
+
+procedure sweep_x(int distance) {
+    int start = frame.ball.position.x;
+    int finish = start + distance;
+    int best = finish;
+    int chosen = -1;
+    int row = 0;
+    int index = 0;
+    int top = frame.config.brick_top;
+    while (row < ROWS) {
+        int bottom = top + frame.config.brick_height;
+        int separation = 0;
+        if (frame.ball.position.y < top) {
+            separation = top - frame.ball.position.y;
+        } else if (frame.ball.position.y > bottom) {
+            separation = frame.ball.position.y - bottom;
+        }
+        if (distance != 0 && separation >= 0 && separation < RADIUS) {
+            int h = sqrt_table[separation];
+            int left = frame.config.brick_left;
+            int col = 0;
+            while (col < COLS) {
+                if (frame.bricks[index] == 1) {
+                    if (distance > 0) {
+                        int safe = left - h - 1;
+                        if (start <= safe && finish > safe && best > safe) {
+                            best = safe;
+                            chosen = index;
+                        }
+                    } else {
+                        int safe = left + frame.config.brick_width + h + 1;
+                        if (start >= safe && finish < safe && best < safe) {
+                            best = safe;
+                            chosen = index;
+                        }
+                    }
+                }
+                index += 1;
+                left += frame.config.brick_step_x;
+                col += 1;
+            }
+        } else {
+            index += COLS;
+        }
+        top += frame.config.brick_step_y;
+        row += 1;
+    }
+    frame.ball.position.x = best;
+    if (chosen >= 0) {
+        frame.bricks[chosen] = 0;
+        frame.remaining_bricks -= 1;
+        frame.score += 10;
+        frame.ball.velocity.x = 0 - frame.ball.velocity.x;
+    }
+    if (frame.ball.position.x < frame.ball.radius) {
+        frame.ball.position.x = frame.ball.radius;
+        frame.ball.velocity.x = 0 - frame.ball.velocity.x;
+    } else if (frame.ball.position.x > frame.config.screen_width - frame.ball.radius) {
+        frame.ball.position.x = frame.config.screen_width - frame.ball.radius;
+        frame.ball.velocity.x = 0 - frame.ball.velocity.x;
+    }
+}
+
+procedure sweep_y(int distance) {
+    int before = frame.ball.position.y;
+    int finish = before + distance;
+    int best = finish;
+    int chosen = -1;
+    int row = 0;
+    int index = 0;
+    int top = frame.config.brick_top;
+    int paddle_top = frame.paddle.position.y;
+    while (row < ROWS) {
+        int left = frame.config.brick_left;
+        int col = 0;
+        int bottom = top + frame.config.brick_height;
+        if (distance == 0 ||
+            (before < top - frame.ball.radius && finish < top - frame.ball.radius) ||
+            (before > bottom + frame.ball.radius && finish > bottom + frame.ball.radius)) {
+            index += COLS;
+        } else {
+            while (col < COLS) {
+                int right = left + frame.config.brick_width;
+                if (frame.ball.position.x >= left - frame.ball.radius &&
+                    frame.ball.position.x <= right + frame.ball.radius &&
+                    frame.bricks[index] == 1) {
+                    int separation = 0;
+                    if (frame.ball.position.x < left) {
+                        separation = left - frame.ball.position.x;
+                    } else if (frame.ball.position.x > right) {
+                        separation = frame.ball.position.x - right;
+                    }
+                    if (separation >= 0 && separation < RADIUS) {
+                        int h = sqrt_table[separation];
+                        if (distance > 0) {
+                            int safe = top - h - 1;
+                            if (before <= safe && finish > safe && best > safe) {
+                                best = safe;
+                                chosen = index;
+                            }
+                        } else {
+                            int safe = bottom + h + 1;
+                            if (before >= safe && finish < safe && best < safe) {
+                                best = safe;
+                                chosen = index;
+                            }
+                        }
+                    }
+                }
+                left += frame.config.brick_step_x;
+                index += 1;
+                col += 1;
+            }
+        }
+        top += frame.config.brick_step_y;
+        row += 1;
+    }
+    frame.ball.position.y = best;
+    if (chosen >= 0) {
+        frame.bricks[chosen] = 0;
+        frame.remaining_bricks -= 1;
+        frame.score += 10;
+        frame.ball.velocity.y = 0 - frame.ball.velocity.y;
+    }
+    if (frame.ball.position.y < frame.ball.radius) {
+        frame.ball.position.y = frame.ball.radius;
+        frame.ball.velocity.y = 0 - frame.ball.velocity.y;
+    } else if (distance > 0 && before + frame.ball.radius <= paddle_top &&
+               frame.ball.position.y + frame.ball.radius > paddle_top &&
+               frame.ball.position.x >= frame.paddle.position.x - frame.ball.radius &&
+               frame.ball.position.x <= frame.paddle.position.x + frame.paddle.width + frame.ball.radius) {
+        int offset = frame.ball.position.x -
+                     (frame.paddle.position.x + frame.paddle.width / 2);
+        frame.ball.position.y = paddle_top - frame.ball.radius - 1;
+        if (offset < 0 - 3 * frame.paddle.width / 10) {
+            frame.ball.velocity.x = -4 * SCALE;
+            frame.ball.velocity.y = -3 * SCALE;
+        } else if (offset < 0 - frame.paddle.width / 10) {
+            frame.ball.velocity.x = -3 * SCALE;
+            frame.ball.velocity.y = -4 * SCALE;
+        } else if (offset < frame.paddle.width / 10) {
+            frame.ball.velocity.x = SCALE;
+            frame.ball.velocity.y = -5 * SCALE;
+        } else if (offset < 3 * frame.paddle.width / 10) {
+            frame.ball.velocity.x = 3 * SCALE;
+            frame.ball.velocity.y = -4 * SCALE;
+        } else {
+            frame.ball.velocity.x = 4 * SCALE;
+            frame.ball.velocity.y = -3 * SCALE;
+        }
+    }
+}
+
+procedure advance_ball() {
+    int substep = 0;
+    int x_remainder = 0;
+    int y_remainder = 0;
+    while (substep < 4) {
+        int old_vx = frame.ball.velocity.x;
+        int old_vy = frame.ball.velocity.y;
+        int dx = old_vx / 4;
+        int dy = old_vy / 4;
+        x_remainder += old_vx % 4;
+        if (x_remainder >= 4) {
+            dx += 1;
+            x_remainder -= 4;
+        } else if (x_remainder <= -4) {
+            dx -= 1;
+            x_remainder += 4;
+        }
+        y_remainder += old_vy % 4;
+        if (y_remainder >= 4) {
+            dy += 1;
+            y_remainder -= 4;
+        } else if (y_remainder <= -4) {
+            dy -= 1;
+            y_remainder += 4;
+        }
+        sweep_x(dx);
+        if (frame.ball.velocity.x != old_vx) {
+            x_remainder = 0;
+        }
+        sweep_y(dy);
+        if (frame.ball.velocity.x != old_vx) {
+            x_remainder = 0;
+        }
+        if (frame.ball.velocity.y != old_vy) {
+            y_remainder = 0;
+        }
+        substep += 1;
+    }
+}
+
+initialize_frame();
+present();
+while (frame.game_status == PLAYING) {
+    update_paddle();
+    advance_ball();
+    if (frame.remaining_bricks == 0) {
+        frame.game_status = WIN;
+    } else if (frame.ball.position.y - frame.ball.radius > frame.config.screen_height) {
+        frame.game_status = LOSE;
+    }
+    frame.frame_id += 1;
+    present();
+}
+halt();

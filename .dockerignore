@@ -1,0 +1,5 @@
+*
+!.github/
+!.github/workflows/
+!.github/workflows/test-scripts/
+!.github/workflows/test-scripts/run-sanitizers.sh

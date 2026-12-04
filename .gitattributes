@@ -1,0 +1,6 @@
+# Python files under tests are verification fixtures, not product language source.
+tests/**/*.py -linguist-detectable
+tests/wasm-node/** -linguist-detectable
+
+# The browser showcase is a complete example, not the FacIO implementation.
+showcase/** -linguist-detectable

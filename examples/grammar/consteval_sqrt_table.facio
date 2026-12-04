@@ -1,0 +1,31 @@
+const int SCALE = 256;
+const int RADIUS = 6 * SCALE;
+
+consteval function int integer_sqrt(int target) {
+    int low = 0;
+    int high = RADIUS;
+    while (low < high) {
+        int middle = (low + high + 1) / 2;
+        if (middle * middle <= target) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+consteval function int[RADIUS] generate_sqrt_table() {
+    int table[RADIUS];
+    int d = 0;
+    while (d < RADIUS) {
+        table[d] = integer_sqrt(RADIUS * RADIUS - d * d - 1);
+        d += 1;
+    }
+    return table;
+}
+
+const int sqrt_table[RADIUS] = generate_sqrt_table();
+output int verification[RADIUS];
+verification = sqrt_table;
+present();

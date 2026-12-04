@@ -1,0 +1,6 @@
+int source[256] = [7; 256];
+output int data[256];
+
+data = source;
+present();
+halt();

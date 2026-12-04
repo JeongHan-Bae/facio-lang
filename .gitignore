@@ -1,0 +1,33 @@
+# Local source material and planning notes
+/tmp/
+
+# Native and WASM build output
+/build-*/
+/.deps/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+
+# Editor and operating system files
+/.idea/
+.DS_Store
+
+# Web dependencies and output
+/showcase/node_modules/
+/showcase/node_modules
+/showcase/dist/
+/showcase/.shipping.*/
+/showcase/public/wasm/
+/showcase/public/host-binding.subleq.json
+/showcase/public/trap-diagnostic.subleq.json
+/showcase/public/input-versions.subleq.json
+/showcase/public/breakout.subleq.json
+/showcase/public/consteval-sqrt-table.subleq.json
+/showcase/public/aggregate-copy.subleq.json
+/showcase/public/u128.subleq.json
+/showcase/public/matrix2.subleq.json
+/showcase/public/fib-power.subleq.json
+/showcase/src/runtime/generated/subleq-vm.js
+/showcase/test-results/
+/showcase/playwright-report/

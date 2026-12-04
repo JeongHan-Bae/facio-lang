@@ -1,0 +1,53 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "native",
+      "displayName": "Native development",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps"
+      }
+    },
+    {
+      "name": "compiler-only",
+      "inherits": "native",
+      "binaryDir": "${sourceDir}/build-compiler",
+      "cacheVariables": {
+        "SUBLEQ_BUILD_RUNTIME": "OFF",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps/compiler"
+      }
+    },
+    {
+      "name": "language-only",
+      "inherits": "compiler-only",
+      "binaryDir": "${sourceDir}/build-language",
+      "cacheVariables": {
+        "FACIO_BUILD_SUBLEQ_BACKEND": "OFF",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps/language"
+      }
+    },
+    {
+      "name": "runtime-only",
+      "inherits": "native",
+      "binaryDir": "${sourceDir}/build-runtime",
+      "cacheVariables": {
+        "SUBLEQ_BUILD_COMPILER": "OFF",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps/runtime"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "native", "configurePreset": "native" },
+    { "name": "compiler-only", "configurePreset": "compiler-only" },
+    { "name": "language-only", "configurePreset": "language-only" },
+    { "name": "runtime-only", "configurePreset": "runtime-only" }
+  ]
+}

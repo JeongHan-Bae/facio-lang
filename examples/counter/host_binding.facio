@@ -1,0 +1,5 @@
+input int direction;
+output int answer;
+answer = direction + 41;
+present();
+halt();
