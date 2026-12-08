@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace matrix2_bdd {
@@ -74,8 +75,10 @@ public:
                 }
             }
             if (!valid) { context.expect(false, "matrix feature row is invalid"); continue; }
-            const subleq::runtime::FrameSnapshot inputs{
-                {"a", a}, {"b", b}, {"alias_mode", {*alias}}};
+            std::vector<Cell> request = a;
+            request.insert(request.end(), b.begin(), b.end());
+            request.push_back(*alias);
+            const subleq::runtime::FrameSnapshot inputs{{"request", std::move(request)}};
             if (!suite_.machine.reset() || !suite_.machine.submit_inputs(inputs)) {
                 context.expect(false, "Matrix2 reset or host input failed");
                 continue;
@@ -90,7 +93,7 @@ public:
                 if (step->status == subleq::runtime::Status::frame_ready) {
                     ++publications;
                     const auto frame = suite_.machine.published_frame();
-                    if (frame && frame->size() == 1 && frame->front().name == "out")
+                    if (frame && frame->size() == 1 && frame->front().name == "response")
                         actual = frame->front().values;
                     continue;
                 }

@@ -23,6 +23,21 @@ export function imageFrom(relative) {
   return /** @type {ProgramImage} */ (JSON.parse(readFileSync(projectPath(relative), 'utf8')));
 }
 
+const utf8 = new TextEncoder();
+
+/** @param {ProgramImage} image */
+function exportEntries(image) {
+  const compare = (left, right) => {
+    const a = utf8.encode(left);
+    const b = utf8.encode(right);
+    for (let index = 0; index < Math.min(a.length, b.length); index += 1)
+      if (a[index] !== b[index]) return a[index] - b[index];
+    return a.length - b.length;
+  };
+  return Object.entries(image.exports ?? {})
+    .sort(([left], [right]) => compare(left, right));
+}
+
 export async function createVm(variant = 'release') {
   const modulePath = projectPath(`build-wasm-${variant}-7.0.1/runtime/subleq-vm-node.mjs`);
   const { default: createModule } = await import(modulePath);
@@ -40,7 +55,7 @@ export function allocate(vm, words) {
 /** @param {ProgramImage} image */
 export function loadImage(vm, image, entryPoint = image.machine.entry_point,
                           words = image.image) {
-  const descriptors = Object.entries(image.exports ?? {});
+  const descriptors = exportEntries(image);
   const exports = descriptors.flatMap(([, item]) =>
     [item.address, item.length, item.access === 'write' ? 1 : 0]);
   const sites = (image.source_sites ?? []).flatMap((site) => [site.begin, site.end]);
@@ -59,7 +74,7 @@ export function loadImage(vm, image, entryPoint = image.machine.entry_point,
 
 /** @param {ProgramImage} image */
 export function submitInputs(vm, image, values) {
-  const words = Object.entries(image.exports ?? {})
+  const words = exportEntries(image)
     .filter(([, item]) => item.access === 'write')
     .flatMap(([name, item]) => {
       const input = values[name];
@@ -83,7 +98,7 @@ export function runEvent(vm, budget = 100_000) {
 
 /** @param {ProgramImage} image */
 export function frame(vm, image) {
-  return Object.entries(image.exports ?? {})
+  return exportEntries(image)
     .filter(([, item]) => item.access === 'read')
     .map(([name, item], index) => ({ name,
       values: Array.from({ length: item.length }, (_unused, cell) =>

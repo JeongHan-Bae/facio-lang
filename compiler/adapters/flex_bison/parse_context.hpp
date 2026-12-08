@@ -12,10 +12,12 @@ using ExprIds = std::vector<domain::ast::ExprId>;
 using PlaceIds = std::vector<domain::ast::PlaceId>;
 using Fields = std::vector<domain::ast::FieldDecl>;
 using Parameters = std::vector<domain::ast::Parameter>;
+using TemplateArguments [[maybe_unused]] = std::vector<domain::ast::TemplateArgument>;
 using FieldInitializers = std::vector<domain::ast::FieldInitializer>;
 using UnpackBindings = std::vector<domain::ast::UnpackBinding>;
 using ElseBranch = std::optional<domain::ast::StmtId>;
-using TopItem = std::variant<domain::ast::GlobalItem, domain::ast::Procedure, domain::ast::StmtId>;
+using TopItem = std::variant<domain::ast::GlobalItem, domain::ast::Procedure,
+                             domain::ast::StmtId, domain::ast::TemplateDecl>;
 using TopItems = std::vector<TopItem>;
 using BlockItem = std::variant<domain::ast::LocalDecl, domain::ast::StmtId>;
 using BlockItems = std::vector<BlockItem>;
@@ -28,6 +30,7 @@ struct DeclTail {
 struct ParseContext {
     const domain::TokenSequence& tokens;
     std::size_t cursor = 0;
+    domain::SourceSpan error_source{};
     domain::ast::Program program;
 
     [[nodiscard]] domain::ast::ExprId add_expr(domain::ast::ExprNode node, domain::SourceSpan source) {
@@ -65,18 +68,31 @@ struct ParseContext {
     }
 
     [[nodiscard]] bool finish_top(TopItems items) {
-        int phase = 0;
+        bool entry_started = false;
         for (auto& item : items) {
             if (auto* global = std::get_if<domain::ast::GlobalItem>(&item)) {
-                if (phase != 0) return false;
+                const auto source = std::visit([](const auto& value) { return value.source; }, *global);
+                if (entry_started) { error_source = source; return false; }
+                program.top_level_items.push_back({domain::ast::TopLevelKind::global,
+                    static_cast<std::uint32_t>(program.globals.size()), source});
                 program.globals.push_back(std::move(*global));
             } else if (auto* procedure = std::get_if<domain::ast::Procedure>(&item)) {
-                if (phase == 2) return false;
-                phase = 1;
+                if (entry_started) { error_source = procedure->source; return false; }
+                program.top_level_items.push_back({domain::ast::TopLevelKind::procedure,
+                    static_cast<std::uint32_t>(program.procedures.size()), procedure->source});
                 program.procedures.push_back(std::move(*procedure));
+            } else if (auto* templated = std::get_if<domain::ast::TemplateDecl>(&item)) {
+                if (entry_started) { error_source = templated->source; return false; }
+                program.top_level_items.push_back({domain::ast::TopLevelKind::template_decl,
+                    static_cast<std::uint32_t>(program.templates.size()), templated->source});
+                program.templates.push_back(std::move(*templated));
             } else {
-                phase = 2;
-                program.entry.push_back(std::get<domain::ast::StmtId>(item));
+                entry_started = true;
+                const auto statement = std::get<domain::ast::StmtId>(item);
+                program.top_level_items.push_back({domain::ast::TopLevelKind::statement,
+                    static_cast<std::uint32_t>(program.entry.size()),
+                    program.statements[statement].source});
+                program.entry.push_back(statement);
             }
         }
         return true;
@@ -88,11 +104,15 @@ struct ParseContext {
         bool seen_statement = false;
         for (auto& item : items) {
             if (auto* declaration = std::get_if<domain::ast::LocalDecl>(&item)) {
-                if (seen_statement) return std::nullopt;
+                if (seen_statement) {
+                    error_source = std::visit([](const auto& value) { return value.source; }, *declaration);
+                    return std::nullopt;
+                }
                 block.declarations.push_back(std::move(*declaration));
             } else {
                 seen_statement = true;
-                block.statements.push_back(std::get<domain::ast::StmtId>(item));
+                const auto statement = std::get<domain::ast::StmtId>(item);
+                block.statements.push_back(statement);
             }
         }
         return add_block(std::move(block));

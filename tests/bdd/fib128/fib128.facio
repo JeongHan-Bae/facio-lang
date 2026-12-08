@@ -11,10 +11,7 @@ struct U128 {
 
 input int n;
 
-output int out0 = 0;
-output int out1 = 0;
-output int out2 = 0;
-output int out3 = 0;
+output U128 result;
 
 U128 a = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
 U128 b = U128 { w0: 1, w1: 0, w2: 0, w3: 0 };
@@ -75,6 +72,6 @@ while (i < n) {
     i += 1;
 }
 
-unpack { w0: out0, w1: out1, w2: out2, w3: out3 } = a;
+result = a;
 present();
 halt();

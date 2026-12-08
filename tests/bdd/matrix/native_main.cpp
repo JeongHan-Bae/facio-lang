@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace matrix_bdd {
 namespace cucumber = jh::test::cucumber;
@@ -71,11 +73,10 @@ public:
                 if (av && bv && wv) { a[i] = *av; b[i] = *bv; expected[i] = *wv; }
             }
             if (!valid) { context.expect(false, "feature vector has invalid fields"); continue; }
-            subleq::runtime::FrameSnapshot inputs{{"op", {*op}}};
-            for (std::size_t i = 0; i < 4; ++i) {
-                inputs.push_back({"a" + std::to_string(i), {a[i]}});
-                inputs.push_back({"b" + std::to_string(i), {b[i]}});
-            }
+            std::vector<Cell> request{*op};
+            request.insert(request.end(), a.begin(), a.end());
+            request.insert(request.end(), b.begin(), b.end());
+            subleq::runtime::FrameSnapshot inputs{{"request", std::move(request)}};
             if (!suite_.machine.reset() || !suite_.machine.submit_inputs(inputs)) {
                 context.expect(false, "reset or input submission failed for " + std::string(*id));
                 continue;
@@ -91,19 +92,13 @@ public:
                     ++publications;
                     const auto frame = suite_.machine.published_frame();
                     if (!frame) break;
-                    Words words{};
-                    bool complete = true;
-                    for (std::size_t i = 0; i < 4; ++i) {
-                        const auto name = "out" + std::to_string(i);
-                        const auto found = std::ranges::find_if(*frame,
-                            [&](const auto& field) { return field.name == name; });
-                        if (found == frame->end() || found->values.size() != 1) {
-                            complete = false;
-                            break;
-                        }
-                        words[i] = found->values[0];
+                    const auto found = std::ranges::find_if(*frame,
+                        [](const auto& field) { return field.name == "response"; });
+                    if (found != frame->end() && found->values.size() == 4) {
+                        Words words{};
+                        std::ranges::copy(found->values, words.begin());
+                        actual = words;
                     }
-                    if (complete) actual = words;
                     continue;
                 }
                 halted = step->status == subleq::runtime::Status::halted;

@@ -1,43 +1,38 @@
-# facIO
+<div align="center">
+  <h1>facIO</h1>
+  <p align="center"><small><em>From Latin facio — “I do, I make.”<br />
+  The IO marks explicit input and output.</em></small></p>
+  <h2>Better than Strings.</h2>
+  <blockquote>
+    <p align="center">Our slogan nods to <em>Better Than Wolves</em> (BTW), the Minecraft mod.<br />
+    FacIO uses typed structures for state and I/O instead of making text the default data format.</p>
+  </blockquote>
+  <h2>Facta non verba.</h2>
+  <blockquote>
+    <p align="center">The Latin motto means “deeds, not words.”<br />
+    Host requests advance FacIO's structured state, turning declared values into computation.</p>
+  </blockquote>
+  <h2>Static Resources. Structured I/O. Target-independent Computation.</h2>
+  <blockquote>
+    <p align="center">Declared storage gives each program a known state layout.<br />
+    Typed input and output carry complete values, and the same computation can be recompiled for conforming targets.</p>
+  </blockquote>
+</div>
 
-*Better than Strings.*
+FacIO is a statically typed, statically allocated language for state machines embedded alongside a host written in another language or assembly.
+The host provides storage and I/O, advances execution and owns the lifecycle.
 
-> *Better than Strings.* is a nod to *Better Than Wolves* (BTW), the iconic Minecraft mod, in tribute to its spirit of
-> independent design.
+`facioc` currently targets SUBLEQ and writes a versioned [Program Image](machine-spec/README.md).
+The independent `subleq-vm` runs conforming images on Native and WebAssembly.
+**FacIO Breakout Showcase** is the browser example compiled from [`breakout.facio`](examples/breakout/breakout.facio).
 
-*Facta non verba.*
-
-From the Latin *facio* — “I do, I make.” Styled as **facIO**, the name joins action with I/O: computation over
-structured values and communication through explicit input and output. In prose, the language is **FacIO**.
-
-Not strings, but structures. Not textual representations, but typed values. Not implicit conventions, but explicit
-semantics.
-
-**Static Resources. Structured I/O. Target-independent Computation.**
-
-FacIO is a statically typed, statically allocated programming language built around structured data, deterministic
-computation, and explicit resource boundaries. No strings. No pointers. No recursion. No runtime heap. Compute with
-values. Communicate with structure.
-
-Fixed-size aggregates, whole-value semantics, nonrecursive procedures, and compile-time computation make storage
-analyzable. Data-dependent loops and external waits can still run indefinitely.
-
-FacIO's semantics do not depend on an instruction set. Its currently implemented compiler target is SUBLEQ: `facioc`
-produces a Program Image, and the independent `subleq-vm` runs conforming images natively or through WebAssembly. Other
-producers may target the same VM; another FacIO backend would need its own implementation. Breakout demonstrates the
-current complete toolchain, not the language's application scope.
-
-The intended public repository name is `facio-lang`. The local checkout may retain its development directory name until
-publication.
-
-The compiler and VM are separate products. Their shared SUBLEQ boundary is the
-versioned [Program Image and host ABI](docs/machine-abi.md). **FacIO Breakout Showcase** is a complete browser example
-compiled from `examples/breakout/breakout.facio`.
+FacIO is under active development; source compatibility is not guaranteed across revisions.
+The [roadmap](ROADMAP.md) records possible future backends, a static analyzer and compiler optimizations.
 
 ## Build and run
 
-Requirements: CMake 3.21+, Ninja, a C++20 compiler, Flex, Bison and Git. CMake fetches pinned JH-Toolkit and
-nlohmann_json sources on the first configuration.
+Requirements: CMake 3.21+, Ninja, a C++20 compiler, Flex, Bison and Git.
+CMake fetches pinned JH-Toolkit and nlohmann_json sources on the first configuration.
 
 ```sh
 cmake --preset compiler-only
@@ -49,8 +44,8 @@ cmake --build --preset runtime-only
 ./build-runtime/runtime/subleq-vm build-compiler/host-binding.subleq.json
 ```
 
-With the initial `direction=0`, the VM publishes `OUTPUT answer=[41]` and then halts. To install the products
-separately:
+With the initial `direction=0`, the VM publishes `OUTPUT answer=[41]` and then halts.
+To install the products separately:
 
 ```sh
 cmake --install build-compiler --component facioc --prefix ./install-compiler
@@ -67,8 +62,8 @@ ctest --test-dir build-native --output-on-failure
 
 ## FacIO Breakout Showcase
 
-The showcase needs Node.js, npm and Emscripten 7.0.1. The project build script uses the SDK in `.deps/emsdk` and writes
-`subleq-vm.js` and `subleq-vm.wasm` to the showcase assets directory.
+The showcase needs Node.js, npm and Emscripten 7.0.1.
+The project build script uses the SDK in `.deps/emsdk` and writes `subleq-vm.js` and `subleq-vm.wasm` to the showcase assets directory.
 
 ```sh
 ./.github/workflows/test-scripts/build-wasm.sh release
@@ -78,31 +73,23 @@ npm --prefix showcase run build
 npm --prefix showcase run dev
 ```
 
-Open `http://127.0.0.1:5173/` for the Vite development page. A built preview should open `showcase/dist/index.html`,
-including when served from a nested path; the source `showcase/index.html` is not a standalone build. The page reports
-when the VM is loading the image and when it is ready to play. Use **← / →** or the mouse's left/right buttons to move,
-**Space** to start or pause, and **Enter** to Reset; the four on-screen keycaps are clickable too. The FacIO program
-owns physics, score and terminal state; React draws the published game frame.
+Play the [FacIO Breakout Showcase](https://jeonghan-bae.github.io/facio-lang/).
 
 ## Documentation
 
 - [Language design and rationale](docs/language-design.md)
 - [FacIO syntax and semantics](docs/language-spec.md)
 - [Compiler architecture](docs/architecture.md)
-- [Program Image and VM host ABI](docs/machine-abi.md)
-- [Build and test guide](docs/build.md)
-- [Consteval acceptance](docs/consteval-acceptance.md)
-- [Breakout contract and evidence](docs/breakout.md)
-- [Fibonacci BDD](docs/fibonacci-bdd.md)
-- [Matrix2 and FibPower acceptance](docs/matrix-fibonacci.md)
-- [Productization and robustness](docs/productization-and-robustness.md)
-- [WASM Runner](docs/wasm-runner.md)
-- [Benchmark evidence](docs/benchmark.md)
+- [Development roadmap](ROADMAP.md)
+- [Program Image and VM host ABI](machine-spec/README.md)
+- [Build and test guide](BUILD.md)
+- [Test ownership and verification](tests/README.md)
+- [Consteval acceptance](tests/consteval-acceptance.md)
+- [Breakout contract and evidence](examples/breakout/contract.md)
+- [Fibonacci BDD](tests/bdd/fib128/README.md)
+- [Matrix2 and FibPower acceptance](examples/matrix/README.md)
+- [WASM Runner](runtime/README.md)
+- [Benchmark evidence](tests/perf/README.md)
 - [Example benchmark ledger](examples/docs/benchmark.md)
 - [Commit message format](CONTRIBUTING.md)
 - [MIT License](LICENSE)
-
-The test suite covers compiled Breakout transitions, Matrix2/FibPower arithmetic, Native/WASM state comparisons and
-browser behavior. A winning replay from the default start, host budget boundary cases and a final independent Consteval
-clause audit remain separate follow-up work. The ignored `tmp/` directory is reserved for local scratch material and is
-not part of the delivered contracts.

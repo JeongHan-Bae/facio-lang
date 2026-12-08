@@ -44,6 +44,28 @@ test('independent Program Image publishes and resets without compiler involvemen
   assert.deepEqual(frame(vm, image), [{ name: 'result', values: [42] }]);
 });
 
+test('JSON export property order cannot change named frames or machine state', async () => {
+  const base = imageFrom('tests/fixtures/runtime/independent-image.json');
+  const binding = base.exports.result;
+  const permutations = [
+    { zeta: binding, alpha: binding },
+    { alpha: binding, zeta: binding },
+  ];
+  const outcomes = [];
+  for (const exports of permutations) {
+    const image = { ...base, exports };
+    const vm = await createVm();
+    assert.equal(loadImage(vm, image), 0);
+    assert.equal(runEvent(vm), 4);
+    assert.deepEqual(frame(vm, image), [
+      { name: 'alpha', values: [42] },
+      { name: 'zeta', values: [42] },
+    ]);
+    outcomes.push(snapshot(vm, image));
+  }
+  assert.deepEqual(outcomes[0], outcomes[1]);
+});
+
 test('instruction and memory limits return errors without advancing machine state', async () => {
   const vm = await createVm();
   const pointer = allocate(vm, [0, 0, 0]);

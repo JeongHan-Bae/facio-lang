@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tests {
 namespace tt = jh::test::tiny_test;
@@ -155,6 +156,30 @@ void independent_producer_image() {
                    machine.pc() == 6 && machine.cycles() == 3,
                "independent image halts on resume");
 }
+
+void export_object_permutations() {
+    constexpr std::string_view original =
+        R"("exports":{"frame":{"address":8,"length":1,"type":"i32","access":"read"}})";
+    constexpr std::string_view zeta_first =
+        R"("exports":{"zeta":{"address":8,"length":1,"type":"i32","access":"read"},"alpha":{"address":9,"length":1,"type":"i32","access":"read"}})";
+    constexpr std::string_view alpha_first =
+        R"("exports":{"alpha":{"address":9,"length":1,"type":"i32","access":"read"},"zeta":{"address":8,"length":1,"type":"i32","access":"read"}})";
+    for (const auto permutation : {zeta_first, alpha_first}) {
+        std::istringstream input(replace_once(std::string(valid_json), original, permutation));
+        const auto image = subleq::runtime::adapters::read_program(input);
+        tt::expect(image.exports.size() == 2 && image.exports[0].name == "alpha" &&
+                   image.exports[1].name == "zeta",
+                   "JSON object member order cannot choose Native binding indices");
+        Machine machine;
+        const auto loaded = machine.load(image);
+        tt::expect(bool(loaded), "permuted export object loads");
+        if (!loaded) continue;
+        const auto halted = machine.run(1);
+        tt::expect(halted && halted->status == subleq::runtime::Status::halted &&
+                   machine.pc() == 0 && machine.cycles() == 1,
+                   "permuting JSON object members leaves machine execution unchanged");
+    }
+}
 } // namespace tests
 
 template<> struct jh::test::tiny_test::test<"JSON valid and dynamic fault"> :
@@ -169,6 +194,9 @@ template<> struct jh::test::tiny_test::test<"JSON resource bounds"> :
     jh::test::tiny_test::test_definition<"JSON resource bounds", &tests::reject_resource_exhaustion> {};
 template<> struct jh::test::tiny_test::test<"Independent producer image"> :
     jh::test::tiny_test::test_definition<"Independent producer image", &tests::independent_producer_image> {};
+template<> struct jh::test::tiny_test::test<"JSON export permutation"> :
+    jh::test::tiny_test::test_definition<"JSON export permutation",
+        &tests::export_object_permutations> {};
 template<> struct jh::test::tiny_test::session<"runtime JSON boundary"> :
     jh::test::tiny_test::session_definition<"runtime JSON boundary",
         jh::test::tiny_test::test<"JSON valid and dynamic fault">,
@@ -176,5 +204,6 @@ template<> struct jh::test::tiny_test::session<"runtime JSON boundary"> :
         jh::test::tiny_test::test<"JSON memory bounds">,
         jh::test::tiny_test::test<"JSON version and shape">,
         jh::test::tiny_test::test<"JSON resource bounds">,
+        jh::test::tiny_test::test<"JSON export permutation">,
         jh::test::tiny_test::test<"Independent producer image">> {};
 namespace tests { [[maybe_unused]] const tt::session<"runtime JSON boundary"> registered{}; }

@@ -66,12 +66,8 @@ Json execute(const char* image_path, const std::string& name,
 }
 
 FrameSnapshot fib_inputs(Cell mode, Cell n, Cell left, Cell right) {
-    return {
-        {"n", {n}}, {"mode", {mode}},
-        {"left_exponent", {left}}, {"right_exponent", {right}},
-        {"use_custom", {0}}, {"init0", {0, 0, 0, 0}},
-        {"init1", {0, 0, 0, 0}}
-    };
+    return {{"request", {n, mode, left, right, 0,
+                          0, 0, 0, 0, 0, 0, 0, 0}}};
 }
 } // namespace matrix_snapshot
 
@@ -80,10 +76,13 @@ int main() {
         std::vector<subleq::Cell> a(16), b(16);
         a[0] = 1; a[4] = 2; a[8] = 2; a[12] = 3;
         b[0] = 4; b[4] = 5; b[8] = 5; b[12] = 6;
+        std::vector<subleq::Cell> matrix_request = a;
+        matrix_request.insert(matrix_request.end(), b.begin(), b.end());
+        matrix_request.push_back(0);
         const nlohmann::json cases = nlohmann::json::array({
             matrix_snapshot::execute(MATRIX2_PROGRAM_IMAGE, "matrix-asymmetric",
                                      "matrix2.subleq.json",
-                                     {{"a", a}, {"b", b}, {"alias_mode", {0}}}),
+                                     {{"request", matrix_request}}),
             matrix_snapshot::execute(FIB_POWER_PROGRAM_IMAGE, "fib-multiply",
                                      "fib-power.subleq.json",
                                      matrix_snapshot::fib_inputs(1, 0, 2, 3)),

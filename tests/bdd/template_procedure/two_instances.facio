@@ -1,0 +1,11 @@
+struct Results { int first; int second; };
+output Results results;
+
+template<int N>
+procedure multiply(int value, into int result) {
+    result = value * N;
+}
+
+multiply<2>(7, results.first);
+multiply<3>(7, results.second);
+present();

@@ -31,15 +31,10 @@ def run_case(base: dict, vm: Path, path: Path,
              n: int, first: int, second: int,
              custom: bool) -> tuple[tuple[int, ...], tuple[int, ...]]:
     image = base["image"].copy()
-    exports = base["exports"]
-    for name, value in (("n", n), ("mode", 0),
-                        ("left_exponent", 0), ("right_exponent", 0),
-                        ("use_custom", int(custom))):
-        image[exports[name]["address"]] = value
-    for name, value in (("init0", first), ("init1", second)):
-        address = exports[name]["address"]
-        for index, word in enumerate(words(value)):
-            image[address + index] = word
+    address = base["exports"]["request"]["address"]
+    request = (n, 0, 0, 0, int(custom), *words(first), *words(second))
+    for index, value in enumerate(request):
+        image[address + index] = value
     artifact = dict(base)
     artifact["image"] = image
     path.write_text(json.dumps(artifact), encoding="utf-8")
@@ -48,13 +43,14 @@ def run_case(base: dict, vm: Path, path: Path,
     if completed.returncode != 0:
         raise RuntimeError(f"VM failed for n={n}, custom={custom}: "
                            f"{completed.stdout}\n{completed.stderr}")
-    published = {}
-    for name, value in re.findall(r"^OUTPUT (out|power_words)=\[([^\]]+)\]$",
-                                  completed.stdout, re.MULTILINE):
-        published[name] = tuple(int(word) for word in value.split(","))
-    if len(published.get("out", ())) != 4 or len(published.get("power_words", ())) != 8:
+    published = re.findall(r"^OUTPUT response=\[([^\]]+)\]$",
+                           completed.stdout, re.MULTILINE)
+    if len(published) != 1:
         raise RuntimeError(f"missing complete Fibonacci publication: {completed.stdout}")
-    return published["out"], published["power_words"]
+    result = tuple(int(word) for word in published[0].split(","))
+    if len(result) != 12:
+        raise RuntimeError(f"expected twelve published words: {completed.stdout}")
+    return result[:4], result[4:]
 
 
 def main() -> int:

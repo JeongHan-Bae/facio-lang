@@ -16,6 +16,9 @@
   colors or palette variables directly. Check hover, focus, and Canvas consistency when adding a color.
 - Playwright verifies only Breakout page behavior at the Vite development entry and a nested built entry. Verify WASM
   machine behavior, images, budgets, and Native/WASM comparisons directly with Node in `tests/wasm-node/`.
+- Keep directional input as an event latch: a Ready mouse or button press supplies one preview command, while a held
+  control during play may supply subsequent commands. Test tick ordering with Node's native test runner and explicit
+  latch consumption. Page BDD waits for observable state; do not use wall-clock sleeps to claim input ordering.
 - Keep `BreakoutGame.tsx` focused on page structure, style binding, and UI event wiring. Put game state and input
   scheduling in `useBreakoutGame.ts`, size calculations in `layout.ts`, canvas drawing in `canvas.ts`, frame conversion
   and publication scheduling in `machine.ts`, and shared types in `model.ts`. Preserve one-way dependencies from page to
@@ -26,3 +29,5 @@
   Search real call sites before keeping a symbol. Delete unused definitions instead of suppressing warnings with
   artificial references, exports, or declarations. Split new adapter responsibilities by boundary rather than
   accumulating unrelated logic in `wasm.ts`.
+- Treat Program Image JSON objects as unordered mappings. Sort export names explicitly before making indexed WASM
+  descriptors or reading frames; never use JSON or JavaScript object enumeration order as a semantic contract.

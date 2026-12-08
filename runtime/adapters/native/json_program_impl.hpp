@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -100,6 +101,11 @@ ProgramImage read_program(std::istream& input) {
                                        unsigned_cell(item.value().at("length")),
                                        item.value().at("type").get<std::string>(),
                                        item.value().at("access").get<std::string>()});
+        std::ranges::sort(program.exports, [](const auto& left, const auto& right) {
+            return std::lexicographical_compare(left.name.begin(), left.name.end(),
+                right.name.begin(), right.name.end(),
+                [](unsigned char a, unsigned char b) { return a < b; });
+        });
     }
     if (document.contains("source_sites")) {
         if (!document.at("source_sites").is_array())

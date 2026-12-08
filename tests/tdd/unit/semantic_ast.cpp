@@ -95,7 +95,7 @@ void typed_failures_and_runtime_trap() {
     auto bad = invalid.expr(a::Binary{a::BinaryOp::divide, one_id, zero_id});
     invalid.syntax.globals.emplace_back(a::ConstantDecl{{"int", {}}, "K", bad, {1, 2}});
     auto rejected = SemanticAstBuilder{}.build(std::move(invalid.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::constant_trap,
+    tt::expect(!rejected && rejected.error().code == CompileError::constant_trap,
                "required constant trap is a typed compile error");
 }
 
@@ -120,14 +120,51 @@ void logical_constant_and_host_record_boundaries() {
                    result->expressions[or_false]->constant.value == 0,
                    "short-circuit facts leave the right operand as the decisive known value");
 
-    Fixture invalid;
-    invalid.syntax.globals.emplace_back(a::StructDef{"Mixed",
+    Fixture boundary;
+    boundary.syntax.globals.emplace_back(a::StructDef{"Mixed",
         {{{"bool", {}}, "flag", {}, {1, 2}}}, {0, 3}});
-    invalid.syntax.globals.emplace_back(a::VariableDecl{a::Storage::output,
+    boundary.syntax.globals.emplace_back(a::VariableDecl{a::Storage::output,
         {"Mixed", {}}, "frame", {}, {}, {4, 5}});
-    auto rejected = SemanticAstBuilder::build(std::move(invalid.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::type_mismatch,
-               "record output rejects a nested bool field during recursive host type check");
+    auto accepted = SemanticAstBuilder::build(std::move(boundary.syntax));
+    tt::expect(bool(accepted),
+               "program Output root accepts a named record with a bool field");
+}
+
+void single_root_program_boundary() {
+    Fixture roots;
+    auto length = roots.expr(a::IntLiteral{"2"});
+    roots.syntax.globals.emplace_back(a::StructDef{"Command",
+        {{{"bool", {}}, "enabled", {}, {1, 2}},
+          {{"int", {}}, "values", length, {3, 4}}}, {0, 5}});
+    roots.syntax.globals.emplace_back(a::VariableDecl{a::Storage::input,
+        {"Command", {}}, "request", {}, {}, {6, 7}});
+    roots.syntax.globals.emplace_back(a::VariableDecl{a::Storage::output,
+        {"bool", {}}, "ready", {}, {}, {8, 9}});
+    const auto accepted = SemanticAstBuilder::build(std::move(roots.syntax));
+    tt::expect(accepted && accepted->input_root && accepted->output_root &&
+               accepted->symbols[*accepted->input_root].name == "request" &&
+               accepted->symbols[*accepted->output_root].name == "ready",
+               "one Input and one Output root accept mixed bool, int and fixed-array values");
+
+    Fixture two_inputs;
+    two_inputs.syntax.globals.emplace_back(a::VariableDecl{a::Storage::input,
+        {"int", {}}, "left", {}, {}, {10, 11}});
+    two_inputs.syntax.globals.emplace_back(a::VariableDecl{a::Storage::input,
+        {"int", {}}, "right", {}, {}, {12, 13}});
+    const auto rejected_input = SemanticAstBuilder::build(std::move(two_inputs.syntax));
+    tt::expect(!rejected_input && rejected_input.error().code == CompileError::duplicate_input_root &&
+               rejected_input.error().origin.begin == 12,
+               "a second Input declaration is rejected at its own source site");
+
+    Fixture two_outputs;
+    two_outputs.syntax.globals.emplace_back(a::VariableDecl{a::Storage::output,
+        {"int", {}}, "first", {}, {}, {20, 21}});
+    two_outputs.syntax.globals.emplace_back(a::VariableDecl{a::Storage::output,
+        {"int", {}}, "second", {}, {}, {22, 23}});
+    const auto rejected_output = SemanticAstBuilder::build(std::move(two_outputs.syntax));
+    tt::expect(!rejected_output && rejected_output.error().code == CompileError::duplicate_output_root &&
+               rejected_output.error().origin.begin == 22,
+               "a second Output declaration is rejected at its own source site");
 }
 
 a::BlockId function_body(Fixture& f, a::StmtNode statement) {
@@ -155,7 +192,7 @@ void consteval_function_boundary() {
     mismatch.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "wrong",
         {}, wrong, {1, 12}});
     auto rejected = SemanticAstBuilder::build(std::move(mismatch.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::type_mismatch,
+    tt::expect(!rejected && rejected.error().code == CompileError::type_mismatch,
                "consteval return type mismatch is rejected");
 }
 
@@ -168,7 +205,7 @@ void consteval_effect_and_cycle() {
     input.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "read_key",
         {}, body, {3, 12}});
     auto rejected = SemanticAstBuilder::build(std::move(input.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::consteval_effect,
+    tt::expect(!rejected && rejected.error().code == CompileError::consteval_effect,
                "consteval cannot read host input");
 
     Fixture event;
@@ -176,7 +213,7 @@ void consteval_effect_and_cycle() {
     event.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "emit",
         {}, event_body, {1, 12}});
     rejected = SemanticAstBuilder::build(std::move(event.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::consteval_effect,
+    tt::expect(!rejected && rejected.error().code == CompileError::consteval_effect,
                "consteval cannot publish a host event");
 
     Fixture recursion;
@@ -185,7 +222,7 @@ void consteval_effect_and_cycle() {
     recursion.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "self",
         {}, recursive_body, {1, 12}});
     rejected = SemanticAstBuilder::build(std::move(recursion.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::recursive_call,
+    tt::expect(!rejected && rejected.error().code == CompileError::recursive_call,
                "direct consteval recursion is rejected");
 
     Fixture indirect;
@@ -198,7 +235,7 @@ void consteval_effect_and_cycle() {
     indirect.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "g",
         {}, g_body, {13, 24}});
     rejected = SemanticAstBuilder::build(std::move(indirect.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::recursive_call,
+    tt::expect(!rejected && rejected.error().code == CompileError::recursive_call,
                "indirect consteval recursion is rejected");
 
     Fixture mutable_global;
@@ -209,7 +246,7 @@ void consteval_effect_and_cycle() {
     mutable_global.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "read_global",
         {}, global_body, {3, 12}});
     rejected = SemanticAstBuilder::build(std::move(mutable_global.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::consteval_effect,
+    tt::expect(!rejected && rejected.error().code == CompileError::consteval_effect,
                "consteval cannot read mutable global state");
 
     Fixture mutable_write;
@@ -222,7 +259,7 @@ void consteval_effect_and_cycle() {
     mutable_write.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "write_global",
         {}, write_body, {3, 12}});
     rejected = SemanticAstBuilder::build(std::move(mutable_write.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::consteval_effect,
+    tt::expect(!rejected && rejected.error().code == CompileError::consteval_effect,
                "CE-004 forbids consteval mutation of mutable global state");
 
     Fixture output;
@@ -234,7 +271,7 @@ void consteval_effect_and_cycle() {
     output.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "write_frame",
         {}, output_body, {3, 12}});
     rejected = SemanticAstBuilder::build(std::move(output.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::consteval_effect,
+    tt::expect(!rejected && rejected.error().code == CompileError::consteval_effect,
                "consteval cannot write host output");
 
     Fixture bad_call;
@@ -248,7 +285,7 @@ void consteval_effect_and_cycle() {
     bad_call.syntax.globals.emplace_back(a::ConstevalFunction{{"int", {}}, {}, "f",
         {}, f_return, {13, 24}});
     rejected = SemanticAstBuilder::build(std::move(bad_call.syntax));
-    tt::expect(!rejected && rejected.error() == CompileError::type_mismatch,
+    tt::expect(!rejected && rejected.error().code == CompileError::type_mismatch,
                "consteval call checks value parameter types");
 
     Fixture nonrecursive;
@@ -274,6 +311,8 @@ template<> struct jh::test::tiny_test::test<"semantic typed failures"> :
     jh::test::tiny_test::test_definition<"semantic typed failures", &tests::typed_failures_and_runtime_trap> {};
 template<> struct jh::test::tiny_test::test<"semantic logical host boundaries"> :
     jh::test::tiny_test::test_definition<"semantic logical host boundaries", &tests::logical_constant_and_host_record_boundaries> {};
+template<> struct jh::test::tiny_test::test<"semantic single-root boundary"> :
+    jh::test::tiny_test::test_definition<"semantic single-root boundary", &tests::single_root_program_boundary> {};
 template<> struct jh::test::tiny_test::test<"semantic consteval function"> :
     jh::test::tiny_test::test_definition<"semantic consteval function", &tests::consteval_function_boundary> {};
 template<> struct jh::test::tiny_test::test<"semantic consteval effects"> :
@@ -284,6 +323,7 @@ template<> struct jh::test::tiny_test::session<"semantic AST unit"> :
         jh::test::tiny_test::test<"semantic record array">,
         jh::test::tiny_test::test<"semantic typed failures">,
         jh::test::tiny_test::test<"semantic logical host boundaries">,
+        jh::test::tiny_test::test<"semantic single-root boundary">,
         jh::test::tiny_test::test<"semantic consteval function">,
         jh::test::tiny_test::test<"semantic consteval effects">> {};
 namespace tests { [[maybe_unused]] const tt::session<"semantic AST unit"> registered{}; }

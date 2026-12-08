@@ -79,27 +79,30 @@ void l2_short_circuit() {
 }
 
 void l3_l4_errors() {
-    auto overlap = load("input int i; input int j; input int divisor; output int data[2]; "
-        "(data[i], data[j]) = (1, 1 / divisor);");
+    auto overlap = load("struct Inputs { int i; int j; int divisor; }; "
+        "input Inputs inputs; output int data[2]; "
+        "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
     tt::expect(bool(overlap), "L3 loads");
     if (overlap) {
         auto source = overlap->source.run(10000);
         auto op = overlap->operations.run(10000);
         tt::expect(!source && source.error() == ref::Error::overlap &&
                    !op && op.error() == backend::OpExecutionError::target_overlap &&
-                   overlap->operations.storage()[3].elements[0].scalar == 0,
+                   overlap->operations.storage()[1].elements[0].scalar == 0,
                    "L3 overlap wins over right division");
     }
-    auto atomic = load("output int x; output int y; int divisor; "
-        "x = 1; (x,y) = (2, 1 / divisor);");
+    auto atomic = load("struct Result { int x; int y; }; output Result result; int divisor; "
+        "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
     tt::expect(bool(atomic), "L4 loads");
     if (!atomic) return;
     auto source = atomic->source.run(10000);
     auto op = atomic->operations.run(10000);
     tt::expect(!source && source.error() == ref::Error::divide_by_zero &&
                !op && op.error() == backend::OpExecutionError::division_by_zero &&
-               atomic->source.storage()[0].scalar == 1 && atomic->operations.storage()[0].scalar == 1 &&
-               atomic->source.storage()[1].scalar == 0 && atomic->operations.storage()[1].scalar == 0,
+               atomic->source.storage()[0].fields[0].second.scalar == 1 &&
+               atomic->operations.storage()[0].fields[0].second.scalar == 1 &&
+               atomic->source.storage()[0].fields[1].second.scalar == 0 &&
+               atomic->operations.storage()[0].fields[1].second.scalar == 0,
                "L4 previous statement stays; current assignment has no partial commit");
 }
 

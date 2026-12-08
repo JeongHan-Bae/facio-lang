@@ -1,8 +1,8 @@
 # FacIO Breakout Showcase: game contract and evidence
 
-The browser example is **FacIO Breakout Showcase**. [`breakout.facio`](../examples/breakout/breakout.facio) contains the
+The browser example is **FacIO Breakout Showcase**. [`breakout.facio`](breakout.facio) contains the
 game rules, and `facioc` compiles it to a real SUBLEQ Program Image. The React host provides input, scheduling and
-Canvas drawing. The [FacIO language specification](language-spec.md#7-structured-io-and-publication) defines
+Canvas drawing. The [FacIO language specification](../../docs/language-spec.md#7-structured-io-and-publication) defines
 source-level I/O and publication; this document defines the game's state and physics.
 
 ## Program and host boundary
@@ -13,6 +13,12 @@ remaining brick count and 50 brick-alive flags. All geometric coordinates use `S
 `0`, `1` move the paddle, perform four X-then-Y ball substeps, update terminal status and publish a complete frame.
 Ready-preview inputs `-2` and `2` move only the paddle and publish another Frame 0: ball position, velocity and frame ID
 stay fixed. The Web Host sends previews only while Ready. Resuming after a terminal publication executes HALT.
+
+The source carries the coordinate scale through `FixedVec2<Scale>`, `Ball<Scale>`, `Paddle<Scale>`,
+`GameConfig<Scale>` and `Frame<Scale>`; the published instance is `Frame<SCALE>`. The records keep the same Cell layout.
+`move_paddle<Scale>` computes a new bounded coordinate from value inputs and writes it through an `into` destination.
+Both sweeps call `register_brick_hit` for shared brick removal, row counts, scoring and velocity reversal, while their
+axis-specific collision geometry remains in separate loops.
 
 A circular ball meets a rectangular brick using the strict-penetration integer slice `h=floor(sqrt(r²-d²-1))`. A
 compile-time `consteval function` builds all 1,536 entries of the radius-1,536 lookup table. Runtime lookup follows
@@ -30,7 +36,7 @@ remainder. When win and loss predicates coincide, WIN has priority.
 ## Native and mathematical checks
 
 The real compiled image runs in `subleq-breakout-native` tiny-tests and 17 Gherkin scenarios from [
-`breakout.feature`](../tests/bdd/breakout/breakout.feature). The checked behavior includes:
+`breakout.feature`](../../tests/bdd/breakout/breakout.feature). The checked behavior includes:
 
 - The complete initial 74-Cell frame, 50 live bricks, first right-input Tick, wall and paddle boundaries, discrete
   paddle rebound regions and a non-divisible `(+5,-5)` velocity.
@@ -45,7 +51,7 @@ The real compiled image runs in `subleq-breakout-native` tiny-tests and 17 Gherk
   the default start.
 - A final-brick WIN frame with score 500, a ball-below-screen LOSE frame, and HALT on the next resume in both cases.
 
-[`breakout_physics.cpp`](../tests/reference/breakout_physics.cpp) is an independent integer oracle. It samples each axis
+[`breakout_physics.cpp`](../../tests/reference/breakout_physics.cpp) is an independent integer oracle. It samples each axis
 path by fixed-point unit and checks squared distance from a circle center to the nearest point of a rectangle. It does
 not call the game's lookup table or machine Lowering. It also models walls, paddle, substep remainders, bricks, score
 and terminal state. The Gherkin default-game scenario compares all 74 Cells of every published frame through LOSE and
@@ -85,7 +91,7 @@ publication, a seven-instruction cut, first Tick, first hit, default LOSE frame 
 hits and Reset. A separate Node case verifies Ready-preview publication before start and after Reset. Browser test
 servers use dedicated local ports 15173 and 15174 and reject reuse of unrelated services.
 
-Image-size, Guest-work and browser-timing measurements are recorded in the [benchmark ledger](benchmark.md).
+Image-size, Guest-work and browser-timing measurements are recorded in the [benchmark ledger](../../tests/perf/README.md).
 
 The **default-start winning replay remains open**. Final-brick tests prove the terminal transition, not that a sequence
 of normal `direction ∈ {-1,0,1}` inputs clears all 50 bricks from the shipping initial state. The

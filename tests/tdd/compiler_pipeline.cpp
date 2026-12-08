@@ -157,18 +157,31 @@ void public_value_construction() {
 
 void public_atomic_assignments() {
     const auto parallel = subleq::tests::fixtures::compile_subleq(
-        "output int x; output int y; x = 1; y = 2; (x,y) = (y,x); present();");
-    tt::expect(parallel && parallel->exports.size() == 2,
+        "struct Pair { int x; int y; }; output Pair result; "
+        "result.x = 1; result.y = 2; (result.x,result.y) = (result.y,result.x); present();");
+    tt::expect(parallel && parallel->exports.size() == 1 && parallel->exports[0].length == 2,
                "public compiler emits parallel value swap");
     const auto unpack = subleq::tests::fixtures::compile_subleq(
-        "struct Pair { int x; int y; }; Pair p; output int a; output int b; "
-        "unpack { x:a, y:b } = p; present();");
-    tt::expect(unpack && unpack->exports.size() == 2,
+        "struct Pair { int x; int y; }; Pair p; output Pair result; "
+        "unpack { x:result.x, y:result.y } = p; present();");
+    tt::expect(unpack && unpack->exports.size() == 1 && unpack->exports[0].length == 2,
                "public compiler emits disjoint record unpack");
 }
 
 void public_semantic_rejections() {
     using facio::compiler::CompileError;
+    constexpr std::string_view two_inputs = "input int left; input int right;";
+    const auto duplicate_input = subleq::tests::fixtures::compile_subleq(two_inputs);
+    tt::expect(!duplicate_input && duplicate_input.error().code ==
+                   CompileError::duplicate_input_root &&
+               duplicate_input.error().origin.begin == two_inputs.find("input int right"),
+               "a second Input root fails at its declaration before target lowering");
+    constexpr std::string_view two_outputs = "output bool first; output int second;";
+    const auto duplicate_output = subleq::tests::fixtures::compile_subleq(two_outputs);
+    tt::expect(!duplicate_output && duplicate_output.error().code ==
+                   CompileError::duplicate_output_root &&
+               duplicate_output.error().origin.begin == two_outputs.find("output int second"),
+               "a second Output root fails at its declaration before target lowering");
     const auto readonly = subleq::tests::fixtures::compile_subleq("input int x; x = 1;");
     tt::expect(!readonly && readonly.error().code == CompileError::readonly_target,
                "public compiler rejects guest writes to host input");
@@ -209,10 +222,12 @@ void breakout_shape_source() {
 
 void public_boolean_and_arithmetic_operators() {
     const auto arithmetic = subleq::tests::fixtures::compile_subleq(
-        "input int a; input int b; output int x; "
-        "x = -a + b - a * b + a / b + a % b; "
-        "if (a < b || a >= b && !false) { x += 1; } present();");
-    tt::expect(arithmetic && arithmetic->exports.size() == 3,
+        "struct Operands { int a; int b; }; input Operands operands; output int x; "
+        "x = -operands.a + operands.b - operands.a * operands.b + "
+        "operands.a / operands.b + operands.a % operands.b; "
+        "if (operands.a < operands.b || operands.a >= operands.b && !false) "
+        "{ x += 1; } present();");
+    tt::expect(arithmetic && arithmetic->exports.size() == 2,
                "public compiler emits unary, arithmetic, comparisons and short circuit");
 }
 

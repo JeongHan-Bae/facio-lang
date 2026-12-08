@@ -194,7 +194,7 @@ void constant_error_phase_boundary() {
     tt::expect(bool(parsed), "required-constant trap parses");
     if (!parsed) return;
     auto rejected = impl::SemanticAstBuilder::build(std::move(*parsed));
-    tt::expect(!rejected && rejected.error() == facio::compiler::CompileError::constant_trap,
+    tt::expect(!rejected && rejected.error().code == facio::compiler::CompileError::constant_trap,
                "required constant division by zero is a compile-time diagnostic");
 
     const std::string runtime_source = "output int value; value = 1 / 0; present();";
@@ -323,9 +323,11 @@ void dynamic_index_machine() {
 }
 
 void dynamic_record_stride_boundary() {
-    auto op = lower("struct Pair { int left; int right; }; input int index; "
-                    "output Pair items[3]; output int sentinel; "
-                    "sentinel = 123; items[index] = Pair { left: 7, right: 9 }; present();");
+    auto op = lower("struct Pair { int left; int right; }; "
+                    "struct Result { Pair items[3]; int sentinel; }; "
+                    "input int index; output Result result; "
+                    "result.sentinel = 123; "
+                    "result.items[index] = Pair { left: 7, right: 9 }; present();");
     tt::expect(bool(op), "record-stride indexed assignment reaches OpIR");
     if (!op) return;
     auto layout = backend::MachineLayoutBuilder::build(*op);
@@ -334,11 +336,11 @@ void dynamic_record_stride_boundary() {
                "record stride and indexed object lower to checked machine addresses");
     if (!layout || !symbolic) return;
     auto image = backend::SymbolicAssembler::assemble(*symbolic);
-    tt::expect(bool(image) && image->exports.size() == 3 &&
-               image->exports[1].length == 6 && image->exports[2].length == 1,
+    tt::expect(bool(image) && image->exports.size() == 2 &&
+               image->exports[1].length == 7,
                "three two-cell records and adjacent sentinel have bounded nonoverlapping exports");
 #ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-    if (!image || image->exports.size() != 3) return;
+    if (!image || image->exports.size() != 2) return;
     for (const auto index : {0, 2, -1, 3, std::numeric_limits<std::int32_t>::min(),
                             std::numeric_limits<std::int32_t>::max()}) {
         auto initialized = *image;
@@ -350,7 +352,7 @@ void dynamic_record_stride_boundary() {
         }
         const auto result = machine.run(100000);
         const auto begin = initialized.exports[1].address;
-        const auto guard = initialized.exports[2].address;
+        const auto guard = begin + 6;
         bool correct = machine.memory()[guard] == 123;
         for (std::size_t cell = 0; cell < 6; ++cell) {
             const auto expected = index >= 0 && index < 3 &&
@@ -416,8 +418,9 @@ void multiplication_operand_shapes() {
 }
 void dynamic_parallel_error_order() {
     const std::string source =
-        "input int i; input int j; input int k; output int data[3]; "
-        "(data[i], data[j], data[k]) = (1,2,3); present();";
+        "struct Indices { int i; int j; int k; }; input Indices indices; "
+        "output int data[3]; "
+        "(data[indices.i], data[indices.j], data[indices.k]) = (1,2,3); present();";
     auto op = lower(source);
     tt::expect(bool(op), "parallel dynamic assignment reaches OpIR");
     if (!op) return;
@@ -434,22 +437,22 @@ void dynamic_parallel_error_order() {
     tt::expect(bool(layout) && bool(symbolic), "parallel checked places lower to SUBLEQ");
     if (!layout || !symbolic) return;
     auto image = backend::SymbolicAssembler::assemble(*symbolic);
-    tt::expect(bool(image) && image->exports.size() == 4,
-               "parallel image binds three inputs and one output array");
+    tt::expect(bool(image) && image->exports.size() == 2 && image->exports[0].length == 3,
+               "parallel image binds one three-field input and one output array");
 #ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-    if (!image || image->exports.size() != 4) return;
+    if (!image || image->exports.size() != 2) return;
     for (const auto& [i, j, k, reason] :
          {std::array<std::int32_t, 4>{0, 1, 2, 0},
           std::array<std::int32_t, 4>{0, 0, 2, 3},
           std::array<std::int32_t, 4>{0, 0, 3, 2}}) {
         auto initialized = *image;
         initialized.image[initialized.exports[0].address] = i;
-        initialized.image[initialized.exports[1].address] = j;
-        initialized.image[initialized.exports[2].address] = k;
+        initialized.image[initialized.exports[0].address + 1] = j;
+        initialized.image[initialized.exports[0].address + 2] = k;
         subleq::runtime::Machine machine;
         if (!machine.load(initialized)) { tt::expect(false, "parallel image loads"); continue; }
         auto result = machine.run(100000);
-        const auto output = initialized.exports[3].address;
+        const auto output = initialized.exports[1].address;
         if (reason == 0) {
             tt::expect(result && result->status == subleq::runtime::Status::frame_ready &&
                        machine.memory()[output] == 1 && machine.memory()[output + 1] == 2 &&

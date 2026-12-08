@@ -128,6 +128,8 @@ MidExecutor::ValueResult MidExecutor::value(h::ExprId id) {
         result.scalar = static_cast<std::int32_t>(n);
     } else if (const auto* boolean_literal = std::get_if<h::Boolean>(&expr.node)) {
         result.scalar = boolean_literal->value;
+    } else if (std::holds_alternative<h::ZeroValue>(expr.node)) {
+        return zero(expr.type);
     } else if (const auto* read = std::get_if<h::Read>(&expr.node)) {
         if (read->symbol >= storage_.size()) return fail<MidValue>(MidExecutionError::invalid_ir);
         if (consteval_mode_) {
@@ -404,6 +406,29 @@ MidExecutor::Status MidExecutor::execute_assignment(h::StmtId id) {
     return true;
 }
 
+MidExecutor::Status MidExecutor::check_places(std::uint32_t id, domain::SourceSpan origin) {
+    if (id >= program_.place_checks.size()) return fail<bool>(MidExecutionError::invalid_ir);
+    const auto& check = program_.place_checks[id];
+    if (check.places.empty() || check.places.size() != check.origins.size())
+        return fail<bool>(MidExecutionError::invalid_ir);
+    std::vector<Location> locations;
+    locations.reserve(check.places.size());
+    for (const auto place : check.places) {
+        auto location = locate(place);
+        if (!location) return fail<bool>(location.error());
+        locations.push_back(std::move(*location));
+    }
+    for (std::size_t i = 0; i < locations.size(); ++i)
+        for (std::size_t j = i + 1; j < locations.size(); ++j)
+            if (overlaps(locations[i], locations[j])) {
+                fault_origin_ = origin;
+                fault_target_a_ = check.origins[i];
+                fault_target_b_ = check.origins[j];
+                return fail<bool>(MidExecutionError::target_overlap);
+            }
+    return true;
+}
+
 MidExecutor::Status MidExecutor::enter_block(h::BlockId id) {
     if (id >= program_.typed.blocks.size()) return fail<bool>(MidExecutionError::invalid_ir);
     for (const auto& decl : program_.typed.blocks[id].declarations) {
@@ -427,6 +452,13 @@ MidExecutor::Status MidExecutor::initialize_globals() {
         if (!initial) return fail<bool>(initial.error());
         storage_.push_back(std::move(*initial));
     }
+    for (std::size_t i = 0; i < program_.constants.size(); ++i)
+        if (program_.constants[i]) {
+            if (i >= storage_.size() ||
+                storage_[i].type != program_.constants[i]->type)
+                return fail<bool>(MidExecutionError::invalid_ir);
+            storage_[i] = *program_.constants[i];
+        }
     for (const auto& decl : program_.typed.globals) {
         if (decl.symbol >= storage_.size()) return fail<bool>(MidExecutionError::invalid_ir);
         if (consteval_mode_ && program_.typed.symbols[decl.symbol].kind != h::SymbolKind::constant)
@@ -652,6 +684,12 @@ jh::meta::expected<MidExecutor::StepOutcome, MidExecutionError> MidExecutor::exe
     case m::Op::execute_assignment: {
         auto status = execute_assignment(ins.operand);
         if (!status) return fail<StepOutcome>(status.error());
+        ++pc_;
+        return StepOutcome::running;
+    }
+    case m::Op::check_places: {
+        if (const auto status = check_places(ins.operand, ins.origin); !status)
+            return fail<StepOutcome>(status.error());
         ++pc_;
         return StepOutcome::running;
     }

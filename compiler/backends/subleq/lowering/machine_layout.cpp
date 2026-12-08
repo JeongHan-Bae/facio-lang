@@ -90,7 +90,7 @@ jh::meta::expected<MachineLayout, CompileError> build_layout(const o::Program& p
 
 jh::meta::expected<MachineLayout, CompileError>
 MachineLayoutBuilder::build(const o::Program& program) noexcept {
-    const auto valid = OpVerifier{}.verify(program);
+    const auto valid = facio::compiler::backends::subleq_target::OpVerifier::verify(program);
     if (!valid) return jh::meta::unexpected{valid.error()};
     try { return build_layout(program); }
     catch (const std::bad_alloc&) { return jh::meta::unexpected{CompileError::out_of_memory}; }

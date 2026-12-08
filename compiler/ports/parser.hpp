@@ -7,7 +7,7 @@
 
 namespace facio::compiler::ports {
 
-using ParseResult = jh::meta::expected<domain::ast::Program, CompileError>;
+using ParseResult = CompileOutcome<domain::ast::Program>;
 
 template<class T>
 concept Parser = requires(T& parser, const domain::TokenSequence& tokens) {

@@ -18,29 +18,6 @@ extern std::size_t token_begin;
 #define FACIO_TOKEN(kind) facio::compiler::adapters::scanner_code(facio::compiler::domain::TokenKind::kind)
 %}
 %%
-"int"           return FACIO_TOKEN(int_kw);
-"bool"          return FACIO_TOKEN(bool_kw);
-"const"         return FACIO_TOKEN(const_kw);
-"consteval"     return FACIO_TOKEN(consteval_kw);
-"function"      return FACIO_TOKEN(function_kw);
-"input"         return FACIO_TOKEN(input_kw);
-"output"        return FACIO_TOKEN(output_kw);
-"struct"        return FACIO_TOKEN(struct_kw);
-"procedure"     return FACIO_TOKEN(procedure_kw);
-"if"            return FACIO_TOKEN(if_kw);
-"else"          return FACIO_TOKEN(else_kw);
-"while"         return FACIO_TOKEN(while_kw);
-"return"        return FACIO_TOKEN(return_kw);
-"break"         return FACIO_TOKEN(break_kw);
-"continue"      return FACIO_TOKEN(continue_kw);
-"unpack"        return FACIO_TOKEN(unpack_kw);
-"true"          return FACIO_TOKEN(true_kw);
-"false"         return FACIO_TOKEN(false_kw);
-"present"       return FACIO_TOKEN(present_kw);
-"yield"         return FACIO_TOKEN(yield_kw);
-"halt"          return FACIO_TOKEN(halt_kw);
-"wait_input"    return FACIO_TOKEN(wait_input_kw);
-"trap"          return FACIO_TOKEN(trap_kw);
 "//"[^\n]*      ;
 [ \t\r\n]+      ;
 "<="            return FACIO_TOKEN(less_equal);
@@ -71,7 +48,7 @@ extern std::size_t token_begin;
 "<"             return FACIO_TOKEN(less);
 ">"             return FACIO_TOKEN(greater);
 0|[1-9][0-9]*   return FACIO_TOKEN(decimal);
-[A-Za-z_][A-Za-z0-9_]* return FACIO_TOKEN(identifier);
+[A-Za-z_][A-Za-z0-9_]* return facio::compiler::adapters::scanner_identifier_code(std::string_view(yytext, yyleng));
 .               return FACIO_TOKEN(invalid);
 %%
 

@@ -1,15 +1,13 @@
 # FacIO compiler and VM architecture
 
-The FacIO language core compiles source through semantic AST, High IR, Mid IR optimization, Consteval and Mid IR
-simplification. It returns target-independent Mid IR. The current `facioc` composition selects the SUBLEQ backend, which
-lowers that Mid IR into its own Op IR, generates and assembles a Program Image, then selects the JSON output adapter.
-The independent `subleq-vm` executes conforming images on Native or
-WASM. [Program Image and machine ABI](machine-abi.md) define only this target's public
-boundary; [FacIO Breakout Showcase](breakout.md) is the complete browser example.
+The FacIO language core returns target-independent Mid IR. `facioc` selects the SUBLEQ backend and JSON writer;
+`subleq-vm` executes the resulting Program Image on Native or WASM. This document defines the stage and ownership
+boundaries. See the [language specification](language-spec.md) for source behavior and the [machine ABI](../machine-spec/README.md)
+for the SUBLEQ image.
 
-[FacIO language design](language-design.md) defines the motivation for its static resource model;
-the [language specification](language-spec.md) defines syntax and observable semantics. This architecture describes the
-currently implemented SUBLEQ backend. It does not define FacIO by SUBLEQ or imply that another backend already exists.
+The compiled state machine exposes transitions to a host. The host owns storage provisioning, input/output transport,
+execution requests and the state machine's lifecycle. The current SUBLEQ VM implements those duties through its
+Runtime Ports; other target integrations must provide equivalent boundaries.
 
 ## Foundation and adapter dependencies
 
@@ -64,16 +62,38 @@ Handwritten code calls a stable `parse_tokens` boundary and never relies on gene
 |--------------------------------------|----------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
 | Scanner                              | Source text → `TokenSequence`                      | Flex remains in the Scanner adapter.                                                                                                          |
 | Parser                               | Tokens → `ast::Program`                            | Bison types remain in the Parser adapter.                                                                                                     |
-| Semantic AST                         | AST → `semantic_ast::Program`                      | Resolve names and types, constant facts, assignments and effects; retain source node indices.                                                 |
+| Semantic AST                         | AST → `semantic_ast::Program`                      | Resolve names, types, program-boundary roots, value eligibility, assignments and effects; retain source node indices.                         |
 | High IR construction                 | Semantic AST → `typed_ir::Program`                 | One-to-one source expressions, places, statements and blocks with origin; no optimization or Cell layout.                                     |
 | High IR sanitizing                   | High IR → acyclic High IR                          | Reject by-value type and callable dependency cycles before admitting the program to Mid IR, including independently constructed High IR.      |
 | Mid IR Lowering                      | High IR → `mid_ir::Program`                        | Validate type extents/references; lower structured control to jumps, calls and suspension continuations.                                      |
 | Mid IR Optimization and Verification | Mid IR → validated Mid IR                          | Preserve source effects and traps; prove compile-time execution boundaries.                                                                   |
 | Consteval and materialization        | Validated Mid IR → Mid IR constants                | Execute compiler-only functions on Mid IR and materialize results.                                                                            |
-| Mid IR Simplification                | Materialized Mid IR → runtime-reachable Mid IR     | Final FacIO language-core result; remove completed compile-time paths.                                                                        |
+| Mid IR Simplification                | Materialized Mid IR → runtime-reachable Mid IR     | Final FacIO language-core result; remove completed compile-time paths and compact compiler-only typed graph nodes.                           |
 | Target Backend Port                  | Mid IR → backend-owned artifact or enum error      | Its required interface is `generate(Mid IR)`; a backend may lower to its own operations or generate an artifact directly.                     |
 | SUBLEQ backend pipeline              | Mid IR → Op IR → symbolic program → `ProgramImage` | This backend alone composes lowering, verification, codegen and assembly.                                                                     |
 | Artifact writing                     | Target artifact → `std::ostream`                   | The CLI selects a writer for the selected artifact. The current adapter uses nlohmann_json; the Port does not require JSON or a SUBLEQ image. |
+
+The AST → Semantic AST pass registers at most one `input` root and one `output` root, validates each complete recursive
+type and source read/write permission, and rejects a second root at its declaration. These roots are FacIO language
+values, not VM ports. The public Mid IR retains their resolved symbols and `present()` publication semantics; it does
+not carry SUBLEQ addresses or transport rules. A backend maps the complete input and output values to its environment.
+The implemented SUBLEQ host may transport cells or merge external partial updates, but the language observes complete
+input snapshots and publishes the complete output root, including unchanged fields.
+
+The Parser retains the order of top-level declarations before the entry statement region. Semantic AST first registers
+all top-level names, types and callable signatures, then resolves bodies and entry statements. Top-level declaration
+position does not determine visibility or storage identity. Each Block retains separate declaration and statement
+regions. Name lookup advances through its declarations, while initializers run in declaration order before any Block
+statement. This grammar change stays in the language front end and does not alter Mid IR, target Ports or the VM ABI.
+
+Brace initialization is context-typed at a declaration, field or array element. The Parser distinguishes an empty
+`{}` as a Zero Initializer AST node from nonempty positional and named aggregate initializers. Semantic AST resolves
+the expected type and rejects incomplete nonempty record initializers; a Zero Initializer directly requests recursive
+zero for the entire expected object. Nonempty arrays retain their square-bracket list and semicolon-repeat forms, with
+element completeness and exact repeat count checked in Semantic AST. High IR preserves zero as a typed `ZeroValue`,
+complete record constructors, and the existing array list or repeat constructors. Mid IR preserves initialization order and complete values through optimization. The target backend consumes
+those values; it never decides how to fill a missing explicit field or element. Runtime Load and Reset reproduce the
+same complete initialized state on Native and WASM. These rules do not initialize caller-bound `into` formals.
 
 ### Acyclic declaration contract
 
@@ -146,10 +166,12 @@ flowchart TD
    value or an error code with SourceOrigin. An output diagnostic parameter or a struct error forced into enum-only
    `jh::meta::expected` violates this boundary.
 5. Constant Aggregate Materialization writes validated scalar, record, array or nested values as **Mid IR Constant
-   Values**. Simplification removes evaluated calls and calculations. The resulting runtime-reachable Mid IR is the
-   language-core output and proceeds to the selected TargetBackend Port. Executed compile-time bodies, loops, locals and
-   call frames never become guest operations, instructions or runtime data slots. Reset restores static data without
-   recomputing.
+   Values**. Simplification removes evaluated calls and calculations, prunes unreachable compile-time values, places,
+   statements, blocks, symbols and types, and remaps the surviving language graph. Source-only declaration ordering is
+   discarded after its language checks. Export verification rejects any surviving compile-time call, formal or zero
+   initializer. The resulting runtime-reachable Mid IR is the language-core output and proceeds to the selected
+   TargetBackend Port. Executed compile-time bodies, loops, locals and call frames never become guest operations,
+   instructions or runtime data slots. Reset restores static data without recomputing.
 6. The public Composition Root orders these stages. Unit, composed and real-machine tests prove stage order, compile
    errors, final static values, absence of guest generator code and Native/WASM agreement. Native `facioc` performs
    Consteval; WASM `subleq-vm` consumes the image only.
@@ -158,9 +180,14 @@ High and Mid IR share the `typed_ir` value contract; MidLowering gives compiler-
 One `MidExecutor` shares value/place/assignment/step behavior between reference execution and Consteval. After Mid IR
 Lowering, public `compile()` safely folds scalar expressions in compile-time bodies only when known and free of
 observable traps, analyzes global constant calls, verifies runtime and compiler-only regions and effects, executes
-Consteval, materializes aggregates and simplifies. `OpLowering` excludes compile-time local symbols. The 1,536-value [
-`consteval_sqrt_table.facio`](../examples/grammar/consteval_sqrt_table.facio) matches an independent integer oracle on
-Native and WASM; [CE-001–CE-012](consteval-acceptance.md) index the acceptance tests.
+Consteval, materializes aggregates and simplifies. `OpLowering` excludes compile-time local symbols.
+The [Consteval acceptance matrix](../tests/consteval-acceptance.md) indexes the stage-boundary tests.
+
+The Consteval pass also walks values referenced by runtime Mid code, including nested calls, selectors and Block
+initializers. It evaluates their compile-time calls through MidExecutor, stores each result as a typed static constant,
+and replaces the call with a read before the target backend runs. This walk excludes compiler-only function code:
+an unexecuted branch inside a compile-time function cannot trigger an eager error. A call needing a runtime value is a
+source-located `invalid_constant` error.
 
 Global aggregate constants are type-checked as whole values in Semantic AST and flattened in declaration-field order by
 IRGen. High IR and Op IR symbols carry static Cells; Op IR verification checks length and read-only status, and Codegen
@@ -196,22 +223,129 @@ while preserving the same source-visible values, traps, evaluation order, and pu
 an architectural option, not a shipped product. Only the shipped JSON adapter uses nlohmann_json. The SUBLEQ Program
 Image ABI is shared with the independent VM and does not constrain other target encodings.
 
+### Output normalization and `check_places`
+
+The [language specification](language-spec.md) defines output destinations and templates without adding a runtime return value,
+target ABI, or second execution path. Semantic AST binds value-template families and authorizes template arguments by
+declared source provenance. Its `source_eligible` expression fact propagates from declarations through pure operations,
+aggregates and compile-time calls independently of `Known` and `compile_time_evaluable`; a folded result cannot turn a
+runtime input or mutable variable into an eligible template argument. Semantic AST checks exactly-once writes through
+each `into` formal before optimization; High IR sanitizing checks complete declaration graphs. After constant
+materialization and simplification, the `into` expander emits a private caller trampoline that snapshots ordinary
+arguments and selector values in source order, checks each output location before entering the procedure, and checks
+overlap after all actuals succeed. A specialized ordinary procedure body writes each captured caller place; its normal
+return, including an early return inside nested loops, resumes the trampoline and then the caller. Public Mid IR export
+verification rejects remaining source-only output parameter modes and bound output actuals, and the SUBLEQ backend
+repeats that check at its entry.
+
+### Private template prerequisite protocol
+
+Template candidates and source eligibility are collected in Semantic AST. A private Dependent Graph accompanies
+Semantic AST and High IR; it is metadata for unresolved declaration IDs, typed template arguments, candidate sets,
+`requires` expressions, type references, candidate-specific field projections, callable signatures, source origins and
+dependency edges. It is not a second IR, has no arithmetic interpreter, is not part of the public `mid_ir::Program`, and
+cannot reach a TargetBackend.
+
+A demanded template argument may call a compile-time function before the compiler has visited every global
+declaration body. Semantic AST binds that function body on demand in an isolated global scope, resolving referenced
+constants through the normal declaration dependency path. Binding records types, names and source origins only; it
+does not execute the function. The prerequisite extractor then converts reachable typed expressions, places,
+declarations, Blocks and all legal compile-time control-flow statements to private Mid IR. It reuses the ordinary
+High IR statement and place conversion; the existing MidExecutor performs the actual computation. Ordinary runtime
+procedure analysis follows this binding phase so it cannot lend caller-local names to a compile-time function.
+
+After independent definition and dependency validation, the language pipeline removes values and symbols that exist
+only to type-check template heads and predicates. An already selected record instance must not leave its source value
+formal in the High IR passed to Mid lowering. The pruner remaps every surviving expression and symbol reference; it
+does not change source-visible evaluation or erase a reachable declaration. Public export also requires
+callable instances and compile-time bodies to be reduced to concrete runtime operations.
+
+The Semantic AST composition root first compacts source AST arenas to declarations, concrete procedures, compile-time
+functions and entry statements that can reach High IR. It drops private template definition arenas after their
+independent checks, remaps AST IDs and typed facts together, and rejects a missing fact on a reachable node. Selected
+callable instances enter this graph as concrete declarations before compaction; parsing a template definition alone
+does not emit its body.
+
+Semantic AST records SymbolIds by global declaration, Block declaration and callable parameter position. High IR uses
+those structural bindings instead of reconstructing identity from a name and SourceSpan. Multiple concrete instances
+can retain the same original source locations for diagnostics without aliasing their parameter or local storage.
+
+For a selected callable candidate with concrete scalar value arguments, the private AST specializer clones its
+types, expressions, places, statements and Blocks into a uniquely named ordinary runtime procedure or compile-time
+function. It substitutes only unshadowed value formals and preserves the original candidate for other instances.
+Semantic AST binds the clone; the normal output-call expansion handles runtime `into` formals, while the existing
+MidExecutor evaluates compile-time function bodies. Semantic AST compaction drops the uninstantiated source body
+before High IR generation. Canonical typed argument keys reuse equal instances and count distinct instances
+against `max_template_instances`. Declaration-level callable cycles, including changing-key template recursion, are
+rejected with closed source-edge witnesses before expansion. Independent source name, type-name, reserved-name and
+output-formal checks run on every candidate, including unused definitions; candidate-specific types and fields remain
+for the selected concrete instance.
+
+For each demanded instance, the compiler constructs a prerequisite-only private Mid IR expression program and evaluates
+its arguments and every candidate predicate with the existing MidExecutor. This is the only authoritative compile-time
+arithmetic path. A false predicate excludes its candidate; an executed trap or resource error remains an error. The
+resolver selects exactly one true candidate, reports `template_no_match` for zero or `template_ambiguity` with every
+satisfied candidate origin for more than one, then materializes concrete types and layouts. Candidate-specific field
+lookup and callable-signature checking run after selection. Independent syntax, name, type-name, duplicate-field and
+acyclicity errors in every definition are checked before selection, including unused candidates.
+
+When a `requires` expression calls a compile-time function template with an outer value formal, Semantic AST records
+the eligible dependent call and checks its independent argument types without executing it. Selection substitutes the
+concrete outer value into a private copy of each candidate predicate, binds any resulting function instance, and passes
+the copied expression to the same MidExecutor prerequisite evaluator. The definition's original AST and source site
+remain intact, so a true outer predicate cannot hide a missing inner instance.
+
+Earlier value formals may determine later formal array extents or template record types. Definition binding validates
+the names and source eligibility of those dependent references without creating a concrete nested instance. At each
+use, the resolver substitutes earlier actuals, evaluates extents with MidExecutor, and checks the resulting complete
+parameter types before candidate predicates run. High IR pruning removes definition-only symbols and types, so a
+provisional definition type cannot consume a concrete instance budget or reach public Mid IR.
+
+If a constraint refers to a field of a dependent formal, Semantic AST checks the constraint's independent expression
+subtrees at definition time and records the field projection for later binding. The selected inner record layout
+determines the field type at instantiation; the complete concrete predicate is then type-checked and evaluated by the
+same prerequisite path. An absent field reports its original projection site, while an independent error in an unused
+candidate still fails at definition time.
+
+Concrete record and array template values use a private, typed read-only binding while the AST specializer substitutes
+their formal names. The binding is keyed by nominal type and ordered Cells, so equal values reuse it and reversed array
+contents do not. The ordinary High IR conversion gives any binding used by runtime code static Cells; private binding
+metadata ends in Semantic AST. A selected record layout, procedure body or compile-time function body reads the same
+bound value without adding an aggregate expression evaluator.
+
+Candidate selection completes concrete High IR before public Mid IR generation. The Mid IR pipeline runs Optimization →
+Verification → Consteval Execution → Constant Materialization → Simplification. Compaction removes template and
+dependency metadata; the public Mid IR type has no representation for it. Export verification rejects residual
+compiler-only calls, symbols, zero initializers and output bindings that remain representable in typed IR.
+
+One compile-time dependency graph covers template instances, compile-time function instances, predicate evaluations
+and layout obligations; an active
+cycle returns `cyclic_compile_time_dependency` with a closed source-edge path. Finite nested instances and acyclic
+diamonds remain valid. The Semantic AST prerequisite path uses `std::stack` backed by a reserved `std::vector` of
+active node indices; a second reserved vector holds node names and incoming source edges. Cycle reporting reads the
+indexed frames without copying the stack. The compile-time `FACIO_MAX_PREREQUISITE_DEPTH` limit (default 128) returns
+`program_too_large` on a deeper request. Compile-time step, temporary-cell, aggregate-cell and template-instance
+limits bound the other resources.
+
+The public Mid IR includes `check_places`, which checks an ordered, nonempty list of writable places at the caller
+site. A singleton checks location and bounds as each output
+projection is prepared; a group checks pairwise overlap after all actual arguments succeed. The check neither reads an
+old destination value nor commits a write or frame. It retains `array_bounds`/`target_overlap` reasons and caller
+origins and is potentially trapping, so optimizers must preserve its order against effects and earlier faults.
+MidExecutor and every consumer of the revised public Mid IR must handle it explicitly. The SUBLEQ backend lowers it to
+its existing Locate and CheckDisjoint operations without Commit; its Op verifier distinguishes standalone checks from
+assignment commit regions. The TargetBackend signature, SUBLEQ instructions, Program Image format and VM remain intact.
+
 ## Source constructs and Lowering evidence
 
-| FacIO construct                                                              | Target operation family                                    | Public entry evidence                                             |
-|------------------------------------------------------------------------------|------------------------------------------------------------|-------------------------------------------------------------------|
-| `int`/`bool`, names, grouping, unary negation/not                            | Scalar, root location/read, copy, unary                    | `public boolean grouped value`, `public boolean and arithmetic`   |
-| Arithmetic, comparison and logical short-circuit                             | Binary, normalize, branches and SUBLEQ Int32 macros        | `public boolean and arithmetic`, `public dynamic failure source`  |
-| Record/array list or repeated construction, field and checked index          | Construct, extract and checked-index operations            | `public value construction`, `math review public compilation`     |
-| Root/field/index targets, ordinary/compound/parallel assignment and `unpack` | Locate, CheckDisjoint, Read, PrepareValue, Commit          | `public aggregate and dynamic index`, `public atomic assignments` |
-| `if`, `while`, loop exits, by-value calls, explicit/fallthrough return       | Branch, Jump, Call, Return, InitSymbol, static return slot | `public loop exits`, `public procedure and control`               |
-| Global/local/`const`/`input`/`output`, host fixed array and five controls    | Initialization, exports and control targets                | `public host fixed array`, `public control program`               |
-
-[`math_review.facio`](../examples/grammar/math_review.facio) and [
-`breakout_sketch.facio`](../examples/grammar/breakout_sketch.facio) compile through the public CLI to real JSON images.
-The former covers nested records, aggregate `unpack` and parallel assignment; the latter covers frame shape, arrays,
-procedures, loops, host I/O and suspension. Compilation establishes a construct-to-target path; L1–L8 machine
-comparisons establish values, events, first error and budget semantics separately.
+| FacIO construct                                                              | Target operation family                                    |
+|------------------------------------------------------------------------------|------------------------------------------------------------|
+| `int`/`bool`, names, grouping, unary negation/not                            | Scalar, root location/read, copy, unary                    |
+| Arithmetic, comparison and logical short-circuit                             | Binary, normalize, branches and SUBLEQ Int32 macros        |
+| Record/array construction, field and checked index                           | Construct, extract and checked-index operations            |
+| Root/field/index targets, assignment and `unpack`                            | Locate, CheckDisjoint, Read, PrepareValue, Commit          |
+| `if`, `while`, loop exits, calls and returns                                  | Branch, Jump, Call, Return, static return slot             |
+| Declarations, host I/O and five controls                                     | Initialization, exports and control targets                |
 
 One-to-one indexing is only the unoptimized IRGen source-tracing constraint. Lowering can expand a node into many
 operations or fold a proven constant, but every new operation retains SourceOrigin and preserves evaluation count,
@@ -251,34 +385,25 @@ report invalid-index trap, and `0/y` must still report division by zero for `y=0
 
 ## Runtime and Web boundary
 
-Runtime exposes three Ports in `runtime/include/subleq/runtime/ports.hpp`: ProgramLoader (`load`, `reset`), Executor (
-`run`, status, PC, cycles and memory inspection), and HostExchange (complete input snapshots, published frames, input
-versions and language traps). Native and WASM entry points instantiate a `RuntimeComposition` with the current `Machine`
-serving all three roles; adapters call through those roles. The Port split does not introduce another execution
-algorithm or change machine semantics. `submit_inputs()` validates a complete named input snapshot before replacement
-and version increment. First execution, resumption after `present` and satisfied `wait_input` latch a new version;
-`yield` and budget resume retain the current one. `run(0)` executes and latches nothing. `present` copies all readable
-exports to an immutable frame; the host may keep old frames through later publications and Reset. `l8-budget` compares
-large, one-instruction, random and macro-interior cuts on the same compiled image, anchoring input submission to actual
-control events.
+Runtime exposes three Ports in `runtime/include/subleq/runtime/ports.hpp`: ProgramLoader (`load`, `reset`), Executor
+(`run`, status and machine inspection), and HostExchange (input snapshots, published frames and traps). Native and WASM
+compose the same `Machine` through these roles. The host owns scheduling: it submits complete input snapshots, calls
+`run` with a bounded instruction budget, then decides whether and when to resume from the returned state. FacIO code
+never advances between calls. The [machine ABI](../machine-spec/README.md#input-publication-and-budgets) defines input latching,
+publication and Reset behavior.
 
 The Runner is header-only. `machine.hpp` includes `machine_impl.hpp`, whose implementation does not include the
 declaration header back. Native and WASM each compile one `main.cpp`. The WASM Bridge stores fixed
 `uint32_t[subleq::max_memory_cells]` CPU memory in static storage and leases it once via `CpuStorageResource` to
 `jh::runtime_arr`; Run does not allocate and Reset restores in place. The default limit is 393,216 Cells, but
-the [shared CMake setting](build.md#configurable-machine-limits) can change it. The Bridge exposes its compiled limits
-to TypeScript. Single-TU and build configuration are in [WASM Runner](wasm-runner.md); measurements are in
-the [benchmark ledger](benchmark.md).
+the [shared CMake setting](../BUILD.md#configurable-machine-limits) can change it. The Bridge exposes its compiled limits
+to TypeScript. Single-TU and build configuration are in [WASM Runner](../runtime/README.md); measurements are in
+the [benchmark ledger](../tests/perf/README.md).
 
 The WASM adapter accepts image words, export triplets, source spans and diagnostic slots through a flat C ABI.
 TypeScript retains export names, validates image structure and complete Int32 input versions, and reads immutable
-published frames. [Node machine tests](../tests/wasm-node/) load the WASM Runner directly and compare Native/WASM state;
-Playwright covers only the Breakout game page at Vite and nested `dist` entries. [Example BDD ownership](testing.md)
-maps every runnable `examples/` source to a `facioc` JSON image, Gherkin feature and Native runner
-check. [Fibonacci BDD](fibonacci-bdd.md) compares one compiled image and one feature table on
-Native/WASM. [Breakout](breakout.md) additionally compares the real game's complete memory, PC, cycles, status and
-frames at selected events. [`input_versions.facio`](../examples/counter/input_versions.facio) supplies a separate
-`yield`/`wait_input` cross-runtime trace.
+published frames. [Node machine tests](../tests/wasm-node/) compare the Native and WASM Runtime state directly;
+[test ownership](../tests/README.md) records the example and browser checks.
 
 Nonrecursive procedures use one static return slot per procedure. Op IR evaluates arguments to independent values in
 source order, copies each to a parameter slot, writes the post-assembly continuation address to the callee's return slot

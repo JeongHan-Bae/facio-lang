@@ -82,8 +82,13 @@ void l1_projection_trap() {
 void l2_left_trap_and_short_circuit() {
     auto machine = load("struct Pair { int x; int y; }; input int divisor; output bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    // Host-visible bool is forbidden; this form must fail before execution.
-    tt::expect(!machine, "host-visible bool is statically rejected");
+    tt::expect(bool(machine), "boolean Output root is a supported boundary value");
+    if (machine) {
+        const auto failed = machine->run(100);
+        tt::expect(!failed && failed.error() == MidExecutionError::division_by_zero &&
+                   machine->storage()[1].scalar == 0,
+                   "boolean Output remains false when its expression traps");
+    }
     machine = load("struct Pair { int x; int y; }; input int divisor; output int result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0);");
     tt::expect(!machine, "int/bool assignment remains strict");
@@ -111,8 +116,9 @@ void l2_left_trap_and_short_circuit() {
 }
 
 void l3_overlap_before_rhs() {
-    auto machine = load("input int i; input int j; input int divisor; output int data[2]; "
-        "(data[i], data[j]) = (1, 1 / divisor);");
+    auto machine = load("struct Inputs { int i; int j; int divisor; }; "
+        "input Inputs inputs; output int data[2]; "
+        "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
     tt::expect(bool(machine), "L3 source lowers");
     if (!machine) return;
     auto result = machine->run(100);
@@ -123,26 +129,31 @@ void l3_overlap_before_rhs() {
                machine->last_trap()->conflicting_target_a->begin !=
                    machine->last_trap()->conflicting_target_b->begin,
                "overlap trap retains assignment and both conflicting source targets");
-    tt::expect(machine->storage()[3].elements[0].scalar == 0,
+    tt::expect(machine->storage()[1].elements[0].scalar == 0,
                "overlap leaves output array unchanged");
-    auto third_bounds = load("input int i; input int j; input int k; output int data[2]; "
-        "(data[i], data[j], data[k]) = (1, 2, 3);");
+    auto third_bounds = load("struct Inputs { int i; int j; int k; }; "
+        "input Inputs inputs; output int data[2]; "
+        "(data[inputs.i], data[inputs.j], data[inputs.k]) = (1, 2, 3);");
     if (!third_bounds) { tt::expect(false, "three-target source lowers"); return; }
-    tt::expect(bool(third_bounds->submit_input(2, MidValue{0, 2})), "third index set out of bounds");
+    tt::expect(bool(third_bounds->submit_input(0,
+        MidValue{third_bounds->storage()[0].type, 0,
+            {{"i", MidValue{0, 0}}, {"j", MidValue{0, 0}},
+             {"k", MidValue{0, 2}}}})), "third index set out of bounds");
     auto priority = third_bounds->run(100);
     tt::expect(!priority && priority.error() == MidExecutionError::array_bounds,
                "all target locations finish before disjointness check");
 }
 
 void l4_partial_commit() {
-    auto machine = load("output int x; output int y; int divisor; "
-        "x = 1; (x,y) = (2, 1 / divisor);");
+    auto machine = load("struct Result { int x; int y; }; output Result result; int divisor; "
+        "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
     tt::expect(bool(machine), "L4 source lowers");
     if (!machine) return;
     auto result = machine->run(100);
     tt::expect(!result && result.error() == MidExecutionError::division_by_zero,
                "later right value traps");
-    tt::expect(machine->storage()[0].scalar == 1 && machine->storage()[1].scalar == 0,
+    tt::expect(machine->storage()[0].fields[0].second.scalar == 1 &&
+               machine->storage()[0].fields[1].second.scalar == 0,
                "current assignment rolls back while earlier statement stays committed");
 }
 
@@ -166,12 +177,14 @@ void l5_snapshot_values() {
     const auto* y = pair ? field(*pair, "y") : nullptr;
     tt::expect(state && *state == MidExecutionState::presented && x && y &&
                x->scalar == 2 && y->scalar == 1, "unpack swap uses source snapshot");
-    auto arrays = load("output int a[2]; output int b[2]; "
-        "a = [1,2]; b = [3,4]; (a,b) = (b,a); present();");
+    auto arrays = load("struct Arrays { int a[2]; int b[2]; }; output Arrays result; "
+        "result.a = [1,2]; result.b = [3,4]; "
+        "(result.a,result.b) = (result.b,result.a); present();");
     if (!arrays) { tt::expect(false, "array swap source lowers"); return; }
     state = arrays->run(100);
-    const auto* a = output(*arrays, "a");
-    const auto* b = output(*arrays, "b");
+    const auto* values = output(*arrays, "result");
+    const auto* a = values ? field(*values, "a") : nullptr;
+    const auto* b = values ? field(*values, "b") : nullptr;
     tt::expect(state && *state == MidExecutionState::presented && a && b &&
                a->elements.size() == 2 && b->elements.size() == 2 &&
                a->elements[0].scalar == 3 && b->elements[0].scalar == 1,
@@ -249,10 +262,12 @@ void input_versions_and_suspend_priority() {
     tt::expect(resumed && *resumed == MidExecutionState::presented && resumed_x && resumed_x->scalar == 3,
                "wait_input resumes with one latched complete version");
 
-    auto grouped = load("input int a; input int b; output int sum; sum = a + b; present();");
+    auto grouped = load("struct Operands { int a; int b; }; input Operands operands; "
+        "output int sum; sum = operands.a + operands.b; present();");
     if (!grouped) { tt::expect(false, "two-input source lowers"); return; }
-    auto batch = grouped->submit_inputs({{0, MidValue{0, 2}}, {1, MidValue{0, 3}}});
-    tt::expect(bool(batch), "host submits both input fields as one version");
+    auto batch = grouped->submit_input(0, MidValue{grouped->storage()[0].type, 0,
+        {{"a", MidValue{0, 2}}, {"b", MidValue{0, 3}}}});
+    tt::expect(bool(batch), "host submits one complete input root version");
     auto frame = grouped->run(100);
     const auto* sum = output(*grouped, "sum");
     tt::expect(frame && *frame == MidExecutionState::presented && sum && sum->scalar == 5,
@@ -269,6 +284,41 @@ void input_versions_and_suspend_priority() {
     const auto* newest_x = output(*latest, "x");
     tt::expect(newest && *newest == MidExecutionState::presented && newest_x && newest_x->scalar == 12,
                "wait_input consumes latest pending complete snapshot without requiring later submission");
+}
+
+void program_boundary_publishes_complete_root() {
+    auto machine = load(
+        "struct Request { bool enabled; int values[2]; }; "
+        "struct Frame { bool ready; int total; }; "
+        "input Request request; output Frame frame; "
+        "frame.ready = request.enabled; present(); "
+        "frame.total = request.values[0] + request.values[1]; present();");
+    tt::expect(bool(machine), "single mixed-type boundary roots reach Mid IR");
+    if (!machine) return;
+    auto request = machine->storage()[0];
+    request.fields[0].second.scalar = 1;
+    request.fields[1].second.elements[0].scalar = 2;
+    request.fields[1].second.elements[1].scalar = 3;
+    tt::expect(bool(machine->submit_input(0, request)),
+               "host submits one complete typed Input value");
+    const auto first = machine->run(100);
+    const auto* initial = output(*machine, "frame");
+    tt::expect(first && *first == MidExecutionState::presented && initial &&
+               initial->fields.size() == 2 && initial->fields[0].second.scalar == 1 &&
+               initial->fields[1].second.scalar == 0,
+               "first publication includes the updated flag and unchanged zero total");
+
+    request.fields[0].second.scalar = 0;
+    request.fields[1].second.elements[0].scalar = 7;
+    request.fields[1].second.elements[1].scalar = 11;
+    tt::expect(bool(machine->submit_input(0, request)),
+               "next complete Input value replaces the pending version");
+    const auto second = machine->run(100);
+    const auto* current = output(*machine, "frame");
+    tt::expect(second && *second == MidExecutionState::presented && current &&
+               current->fields.size() == 2 && current->fields[0].second.scalar == 1 &&
+               current->fields[1].second.scalar == 18,
+               "second publication retains the old output flag and updates the total");
 }
 
 void middle_budget_slices() {
@@ -370,6 +420,9 @@ template<> struct jh::test::tiny_test::test<"L7 bounds and paths">
     : jh::test::tiny_test::test_definition<"L7 bounds and paths", &tests::l7_bounds_and_paths> {};
 template<> struct jh::test::tiny_test::test<"mid input versions">
     : jh::test::tiny_test::test_definition<"mid input versions", &tests::input_versions_and_suspend_priority> {};
+template<> struct jh::test::tiny_test::test<"mid single-root boundary">
+    : jh::test::tiny_test::test_definition<"mid single-root boundary",
+        &tests::program_boundary_publishes_complete_root> {};
 template<> struct jh::test::tiny_test::test<"mid budget slices">
     : jh::test::tiny_test::test_definition<"mid budget slices", &tests::middle_budget_slices> {};
 template<> struct jh::test::tiny_test::test<"mid nested control">
@@ -387,6 +440,7 @@ template<> struct jh::test::tiny_test::session<"mid execution composed"> :
         jh::test::tiny_test::test<"L6 procedure lifecycle">,
         jh::test::tiny_test::test<"L7 bounds and paths">,
         jh::test::tiny_test::test<"mid input versions">,
+        jh::test::tiny_test::test<"mid single-root boundary">,
         jh::test::tiny_test::test<"mid budget slices">,
         jh::test::tiny_test::test<"mid nested control">,
         jh::test::tiny_test::test<"mid sticky trap and zero budget">> {};

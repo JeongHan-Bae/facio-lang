@@ -9,6 +9,7 @@
     "build": "bash ../.github/workflows/test-scripts/package-showcase.sh",
     "build:site": "tsc --noEmit && vite build --mode publish",
     "test:vm": "node --test ../tests/wasm-node/*.test.mjs",
+    "test:input": "node --test tests/node/*.test.mjs",
     "test:e2e": "bash ../.github/workflows/test-scripts/test-web-e2e.sh"
   },
   "devDependencies": {

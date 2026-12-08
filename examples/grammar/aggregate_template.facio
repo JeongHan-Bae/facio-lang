@@ -1,0 +1,48 @@
+struct Pair {
+    int low;
+    int high;
+};
+
+const Pair OPERAND = Pair { low: 2, high: 5 };
+const int EXTENTS[2] = [2, 5];
+
+template<int Items[2]>
+struct Buffer {
+    int values[Items[1]];
+};
+
+template<Pair P>
+procedure sum_into(into int destination) {
+    destination = P.low + P.high;
+}
+
+template<Pair P>
+consteval function int sum() {
+    return P.low + P.high;
+}
+
+template<int N>
+struct Fixed {
+    int raw;
+};
+
+const Fixed<2> FIXED = Fixed<2> { raw: 7 };
+
+template<int N, Fixed<N> Value>
+requires (Value.raw > 0)
+procedure publish_fixed(into int destination) {
+    destination = Value.raw;
+}
+
+Buffer<EXTENTS> buffer;
+struct Result {
+    int from_dependent;
+    int from_procedure;
+    int from_function;
+};
+output Result result;
+
+publish_fixed<2, FIXED>(result.from_dependent);
+sum_into<OPERAND>(result.from_procedure);
+result.from_function = sum<OPERAND>();
+present();

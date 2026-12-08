@@ -34,11 +34,10 @@ def expected(op: int, left: int, right: int) -> tuple[int, int, int, int]:
 def run_case(base: dict, vm: Path, path: Path,
              op: int, left: int, right: int) -> tuple[int, int, int, int]:
     image = base["image"].copy()
-    inputs = {"op": op}
-    inputs.update({f"a{index}": word for index, word in enumerate(words(left))})
-    inputs.update({f"b{index}": word for index, word in enumerate(words(right))})
-    for name, value in inputs.items():
-        image[base["exports"][name]["address"]] = value
+    request = (op, *words(left), *words(right))
+    address = base["exports"]["request"]["address"]
+    for index, value in enumerate(request):
+        image[address + index] = value
     artifact = dict(base)
     artifact["image"] = image
     path.write_text(json.dumps(artifact), encoding="utf-8")
@@ -47,13 +46,14 @@ def run_case(base: dict, vm: Path, path: Path,
     if completed.returncode != 0:
         raise RuntimeError(f"VM failed for op={op}, a={left}, b={right}: "
                            f"{completed.stdout}\n{completed.stderr}")
-    found = {}
-    for name, value in re.findall(r"^OUTPUT (out[0-3])=\[(-?\d+)\]$",
-                                  completed.stdout, re.MULTILINE):
-        found[name] = int(value)
-    if len(found) != 4:
+    found = re.findall(r"^OUTPUT response=\[([^\]]+)\]$",
+                       completed.stdout, re.MULTILINE)
+    if len(found) != 1:
         raise RuntimeError(f"missing four published words: {completed.stdout}")
-    return tuple(found[f"out{index}"] for index in range(4))
+    result = tuple(int(word) for word in found[0].split(","))
+    if len(result) != 4:
+        raise RuntimeError(f"expected four published words: {completed.stdout}")
+    return result
 
 
 def main() -> int:

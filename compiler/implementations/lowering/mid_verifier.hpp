@@ -9,6 +9,7 @@ class MidVerifier {
 public:
     using Result = jh::meta::expected<bool, CompileError>;
     [[nodiscard]] static Result verify(const domain::mid_ir::Program& program) noexcept;
+    [[nodiscard]] static Result verify_export(const domain::mid_ir::Program& program) noexcept;
 };
 
 } // namespace facio::compiler::implementations

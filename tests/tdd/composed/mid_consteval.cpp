@@ -12,6 +12,7 @@
 
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string_view>
 
 namespace tests {
@@ -257,12 +258,93 @@ void materialization_and_op_boundary() {
                program->consteval_entry.empty() && program->typed.consteval_functions.empty(),
                "simplification removes executed function code before OpIR Lowering");
     if (!simplified) return;
+    const bool residual_call = std::ranges::any_of(program->typed.values,
+        [](const auto& value) {
+            return std::holds_alternative<
+                facio::compiler::domain::typed_ir::ConstevalCall>(value.node);
+        });
+    const bool residual_local = std::ranges::any_of(program->typed.symbols,
+        [](const auto& symbol) {
+            return symbol.name == "scratch" || symbol.compile_time_only;
+        });
+    tt::expect(!residual_call && !residual_local,
+               "public Mid IR removes compiler-only calls and local symbols");
     auto operations = backend::OpLowering::lower(*program);
     tt::expect(bool(operations), "simplified Mid IR lowers to OpIR");
     if (!operations) return;
     bool leaked = false;
     for (const auto& symbol : operations->symbols) leaked |= symbol.name == "scratch";
     tt::expect(!leaked, "compile-time local objects do not enter OpIR symbols");
+}
+
+void runtime_reachable_consteval_calls_materialize() {
+    auto program = middle(
+        "consteval function int one() { return 1; } "
+        "consteval function int add(int value) { return value + 6; } "
+        "output int answer; answer = add(one()); present();");
+    tt::expect(bool(program), "nested runtime-site compile-time calls reach Mid IR");
+    if (!program) return;
+    auto plan = impl::MidConstantAnalysis::analyze(*program);
+    tt::expect(plan && plan->requests.empty(),
+               "a direct runtime-site call is separate from global constant requests");
+    if (!plan) return;
+    auto executed = impl::MidConstevalPass::execute(*program, *plan);
+    tt::expect(std::holds_alternative<bool>(executed),
+               "the ordinary MidExecutor evaluates both nested calls");
+    if (!std::holds_alternative<bool>(executed)) return;
+    auto simplified = impl::MidConstevalSimplifier::simplify(*program, *plan);
+    tt::expect(bool(simplified), "compile-time bodies are removed after materialization");
+    if (!simplified) return;
+    auto operations = backend::OpLowering::lower(*program);
+    tt::expect(bool(operations),
+               "the target backend receives concrete runtime reads only");
+    bool materialized_seven = false;
+    for (std::size_t symbol = 0; symbol < program->typed.symbols.size(); ++symbol)
+        if (program->typed.symbols[symbol].name.starts_with("$consteval$") &&
+            symbol < program->constants.size() && program->constants[symbol] &&
+            program->constants[symbol]->scalar == 7)
+            materialized_seven = true;
+    tt::expect(materialized_seven,
+               "the outer compile-time call materializes the value seven");
+
+    auto skipped = middle(
+        "consteval function int seven() { "
+        "if (true) { return 7; } return 1 / 0; } "
+        "output int answer; answer = seven(); present();");
+    if (!skipped) {
+        tt::expect(false, "a function with an unreachable trap reaches Mid IR");
+    } else {
+        auto skipped_plan = impl::MidConstantAnalysis::analyze(*skipped);
+        if (!skipped_plan) {
+            tt::expect(false, "the reachable call is classified");
+        } else {
+            auto outcome = impl::MidConstevalPass::execute(
+                *skipped, *skipped_plan);
+            tt::expect(std::holds_alternative<bool>(outcome),
+                       "an unexecuted function branch does not trap during materialization");
+        }
+    }
+
+    constexpr std::string_view runtime_source =
+        "consteval function int identity(int value) { return value; } "
+        "input int live; output int answer; "
+        "answer = identity(live); present();";
+    auto runtime = middle(runtime_source);
+    if (!runtime) {
+        tt::expect(false, "runtime-dependent compile-time call reaches Mid IR");
+    } else {
+        auto runtime_plan = impl::MidConstantAnalysis::analyze(*runtime);
+        if (!runtime_plan) {
+            tt::expect(false, "runtime-dependent call can be classified");
+        } else {
+            auto failed = impl::MidConstevalPass::execute(*runtime, *runtime_plan);
+            const auto* error = std::get_if<impl::MidCompileFailure>(&failed);
+            tt::expect(error && error->code ==
+                           facio::compiler::CompileError::invalid_constant &&
+                       error->origin.begin == runtime_source.find("identity(live)"),
+                       "a runtime argument cannot become a compile-time value");
+        }
+    }
 }
 
 void safe_constant_optimization() {
@@ -328,6 +410,9 @@ template<> struct jh::test::tiny_test::test<"mid consteval finite resources"> :
     jh::test::tiny_test::test_definition<"mid consteval finite resources", &tests::finite_resources_and_bounds> {};
 template<> struct jh::test::tiny_test::test<"mid consteval Op boundary"> :
     jh::test::tiny_test::test_definition<"mid consteval Op boundary", &tests::materialization_and_op_boundary> {};
+template<> struct jh::test::tiny_test::test<"runtime-site consteval calls"> :
+    jh::test::tiny_test::test_definition<"runtime-site consteval calls",
+        &tests::runtime_reachable_consteval_calls_materialize> {};
 template<> struct jh::test::tiny_test::test<"mid constant optimization"> :
     jh::test::tiny_test::test_definition<"mid constant optimization", &tests::safe_constant_optimization> {};
 template<> struct jh::test::tiny_test::session<"Mid consteval composed"> :
@@ -338,5 +423,6 @@ template<> struct jh::test::tiny_test::session<"Mid consteval composed"> :
         jh::test::tiny_test::test<"mid consteval record">,
         jh::test::tiny_test::test<"mid consteval finite resources">,
         jh::test::tiny_test::test<"mid consteval Op boundary">,
+        jh::test::tiny_test::test<"runtime-site consteval calls">,
         jh::test::tiny_test::test<"mid constant optimization">> {};
 namespace tests { [[maybe_unused]] const tt::session<"Mid consteval composed"> registered{}; }

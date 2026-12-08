@@ -26,12 +26,13 @@ def run_case(base: dict, vm: Path, path: Path,
              left: tuple[int, ...], right: tuple[int, ...],
              alias: int) -> tuple[int, ...]:
     image = base["image"].copy()
-    for name, matrix in (("a", left), ("b", right)):
-        address = base["exports"][name]["address"]
+    address = base["exports"]["request"]["address"]
+    for matrix in (left, right):
         for entry, value in enumerate(matrix):
             for word_index, word in enumerate(words(value)):
                 image[address + entry * 4 + word_index] = word
-    image[base["exports"]["alias_mode"]["address"]] = alias
+        address += 16
+    image[address] = alias
     artifact = dict(base)
     artifact["image"] = image
     path.write_text(json.dumps(artifact), encoding="utf-8")
@@ -40,7 +41,7 @@ def run_case(base: dict, vm: Path, path: Path,
     if completed.returncode != 0:
         raise RuntimeError(f"VM failed for a={left}, b={right}, alias={alias}: "
                            f"{completed.stdout}\n{completed.stderr}")
-    found = re.findall(r"^OUTPUT out=\[([^\]]+)\]$", completed.stdout, re.MULTILINE)
+    found = re.findall(r"^OUTPUT response=\[([^\]]+)\]$", completed.stdout, re.MULTILINE)
     if len(found) != 1:
         raise RuntimeError(f"missing one complete matrix publication: {completed.stdout}")
     result = tuple(int(word) for word in found[0].split(","))

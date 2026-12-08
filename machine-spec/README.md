@@ -5,9 +5,9 @@ virtual hardware; `facioc` is one producer of conforming Program Images, and ano
 them too. The ABI's instruction triples, Cell addresses, memory layout, and control-event encoding do not define FacIO
 source semantics or constrain a future target.
 
-The shared C++ contract is [`machine-spec/include/subleq/machine.hpp`](../machine-spec/include/subleq/machine.hpp).
+The shared C++ contract is [`machine-spec/include/subleq/machine.hpp`](include/subleq/machine.hpp).
 Native and WASM adapters convert serialized images to the same `ProgramImage`. The machine core depends on neither JSON
-nor browser types. See [FacIO language design](language-design.md) for the source-level resource and communication
+nor browser types. See [FacIO language design](../docs/language-design.md) for the source-level resource and communication
 model.
 
 ## Instruction and control contract
@@ -35,15 +35,21 @@ model.
 | `source_sites[id]`                    | Half-open source byte span `begin`, `end`                                                 |
 | `diagnostic`                          | Optional `reason_address` and `site_address` guest cells                                  |
 
+JSON objects, including `exports`, have no member-order contract. Export bindings are resolved by name. Native and
+WASM adapters explicitly sort export names by unsigned UTF-8 bytes before creating their indexed binding and frame
+arrays; the resulting arrays have a defined order because they are arrays, not because of the source object's layout.
+The `image` and `source_sites` arrays retain their declared element order. Reordering members of any JSON object must
+not change loaded machine behavior.
+
 A `read` export is program-owned data published for the host; a `write` export is host-supplied input. Records and fixed
 arrays flatten to contiguous Cells. Export length counts Cells, and hosts do not depend on compiler symbol slots. A
 small independently authored [example image](../tests/fixtures/runtime/independent-image.json) publishes `result=[42]`
 and then halts; it proves the VM can consume a conforming image without the FacIO compiler.
 
 The Native JSON adapter and TypeScript host validate shape and Int32 ranges before VM loading. Native parsing caps text
-at 32 MiB, nesting at 32 levels and parsed nodes at 1,500,000; Web upload and stream paths also cap 32 MiB before
+at 32 MiB, nesting at 32 levels and parsed nodes at 1,500,000; the Web fetch path also caps 32 MiB before
 `JSON.parse`. These adapter limits are separate from machine capacity. Machine limits have `#ifndef` defaults and CMake
-overrides; see [Build and test](build.md#configurable-machine-limits). The default guest capacity is 393,216 Cells, with
+overrides; see [Build and test](../BUILD.md#configurable-machine-limits). The default guest capacity is 393,216 Cells, with
 at most 4,096 exports and 131,072 source sites. Sum of export lengths cannot exceed the configured guest capacity, even
 when ranges overlap. The VM checks format/ABI versions, declared size, entry point and export bounds. Self-modifying
 code is checked at the point the modified instruction executes.
@@ -55,6 +61,8 @@ stop between those writes is not yet a language trap. On `-7`, the VM validates 
 
 ## Input, publication and budgets
 
+- The VM has no background execution or timer. The host advances it with `run(budget)`; each call returns at a budget
+  boundary, suspension, publication, terminal state or error. Machine instructions execute only during that call.
 - `submit_inputs()` accepts a **complete** named snapshot and checks every name and length before replacement. Each
   successful submission gets a new version, even when values are unchanged. Before latching, the newest complete version
   wins.
@@ -90,4 +98,4 @@ configured Cell cap before emission. Dynamic array access checks signed `0 ≤ i
 multiplication and base addition. Once verified, the object and image sizes stay below the signed Address range.
 Composed Native tests cover first/last/negative/out-of-range/Int32-extreme indices with adjacent sentinels and
 source-located traps. Breakout's compiled image and cross-runtime evidence are documented separately
-in [Breakout](breakout.md).
+in [Breakout](../examples/breakout/contract.md).

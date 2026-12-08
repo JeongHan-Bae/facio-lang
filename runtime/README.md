@@ -10,9 +10,9 @@ The default maximum is **393,216 Cells**. This is a configurable build limit, no
 `SUBLEQ_MAX_MEMORY_CELLS` has a `#ifndef` default in
 the [shared machine contract](../machine-spec/include/subleq/machine.hpp), and CMake propagates its cache value to
 Compiler, Native VM, WASM VM and tests. The other four resource limits are configured the same way;
-see [Build and test](build.md#configurable-machine-limits). An image above the module's configured limit fails
+see [Build and test](../BUILD.md#configurable-machine-limits). An image above the module's configured limit fails
 explicitly; the VM neither truncates nor expands the CPU array. Measured image sizes and storage headroom are in
-the [benchmark ledger](benchmark.md).
+the [benchmark ledger](../tests/perf/README.md).
 
 `machine.hpp` includes its implementation header once, and the implementation header does not include `machine.hpp`
 back. Native `main.cpp` includes the CLI Runner header; WASM `main.cpp` includes the Bridge header. `subleq_runtime` and
@@ -76,4 +76,4 @@ build and Web assets were then restored. The Web host reads the module's limit g
 so its load boundary follows the actual compiled module.
 
 Debug/Release timing, image sizes, memory offsets and stack-usage measurements are in
-the [benchmark ledger](benchmark.md).
+the [benchmark ledger](../tests/perf/README.md).

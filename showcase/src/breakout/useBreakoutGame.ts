@@ -5,6 +5,7 @@ import { assetUrl, createWasmRuntime, loadProgram,
   readProgramResponse, submitInputs, wasmError } from '../runtime/wasm';
 import { calculateLayout } from './layout';
 import { drawFrame } from './canvas';
+import { DirectionInputLatch } from './directionInput';
 import { runUntilPublication } from './machine';
 import type { GameFrame, Machine, Phase } from './model';
 
@@ -13,19 +14,11 @@ export function useBreakoutGame() {
   const machineRef = useRef<Machine | null>(null);
   const pendingTickRef = useRef(false);
   const pendingPreviewRef = useRef(false);
-  const directionRef = useRef(0);
-  const queuedTapRef = useRef(0);
-  const heldRef = useRef({ keyLeft: false, keyRight: false,
-    mouseLeft: false, mouseRight: false, buttonLeft: false, buttonRight: false });
+  const inputRef = useRef(new DirectionInputLatch());
   const [phase, setPhase] = useState<Phase>('loading');
   const [frame, setFrame] = useState<GameFrame | null>(null);
   const [message, setMessage] = useState('VM is loading the Breakout image…');
   const [layout, setLayout] = useState(calculateLayout);
-  const updateDirection = () => {
-    const held = heldRef.current;
-    directionRef.current = Number(held.keyRight || held.mouseRight || held.buttonRight) -
-      Number(held.keyLeft || held.mouseLeft || held.buttonLeft);
-  };
 
   useEffect(() => {
     const resize = () => setLayout(calculateLayout());
@@ -82,36 +75,21 @@ export function useBreakoutGame() {
       }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
-        if (event.key === 'ArrowLeft') heldRef.current.keyLeft = true;
-        else heldRef.current.keyRight = true;
-        updateDirection();
-        queuedTapRef.current = directionRef.current;
+        inputRef.current.keyDown(event.key === 'ArrowLeft' ? -1 : 1);
       }
     };
     const keyUp = (event: KeyboardEvent) => {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
-        if (event.key === 'ArrowLeft') heldRef.current.keyLeft = false;
-        else heldRef.current.keyRight = false;
-        updateDirection();
+        inputRef.current.keyUp(event.key === 'ArrowLeft' ? -1 : 1);
       }
     };
     const pointerUp = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse') return;
-      if (event.button === 0) {
-        heldRef.current.mouseLeft = false;
-        heldRef.current.buttonLeft = false;
-        heldRef.current.buttonRight = false;
-      }
-      else if (event.button === 2) heldRef.current.mouseRight = false;
-      updateDirection();
+      if (event.button === 0 || event.button === 2)
+        inputRef.current.pointerUp(event.button);
     };
-    const clear = () => {
-      heldRef.current = { keyLeft: false, keyRight: false,
-        mouseLeft: false, mouseRight: false, buttonLeft: false, buttonRight: false };
-      queuedTapRef.current = 0;
-      updateDirection();
-    };
+    const clear = () => inputRef.current.reset();
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
     window.addEventListener('pointerup', pointerUp);
@@ -140,10 +118,9 @@ export function useBreakoutGame() {
       if (!machine) return;
       try {
         if (!pendingPreviewRef.current) {
-          const direction = directionRef.current || queuedTapRef.current;
+          const direction = inputRef.current.consume();
           if (direction === 0) return;
           submitInputs(machine.vm, machine.program, { direction: [2 * direction] });
-          queuedTapRef.current = 0;
           pendingPreviewRef.current = true;
         }
         const published = runUntilPublication(machine, 16);
@@ -172,9 +149,8 @@ export function useBreakoutGame() {
           return;
         }
         if (!pendingTickRef.current) {
-          const direction = directionRef.current || queuedTapRef.current;
+          const direction = inputRef.current.consume();
           submitInputs(machine.vm, machine.program, { direction: [direction] });
-          queuedTapRef.current = 0;
           pendingTickRef.current = true;
         }
         const published = runUntilPublication(machine, 16);
@@ -214,10 +190,7 @@ export function useBreakoutGame() {
       }
       pendingTickRef.current = false;
       pendingPreviewRef.current = false;
-      queuedTapRef.current = 0;
-      heldRef.current = { keyLeft: false, keyRight: false,
-        mouseLeft: false, mouseRight: false, buttonLeft: false, buttonRight: false };
-      directionRef.current = 0;
+      inputRef.current.reset();
       submitInputs(machine.vm, machine.program, { direction: [0] });
       const initial = runUntilPublication(machine, 100);
       if (!initial) {
@@ -242,21 +215,15 @@ export function useBreakoutGame() {
     if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 2)) return;
     if (event.target instanceof Element && event.target.closest('button, a')) return;
     event.preventDefault();
-    if (event.button === 0) heldRef.current.mouseLeft = true;
-    else heldRef.current.mouseRight = true;
-    updateDirection();
-    queuedTapRef.current = directionRef.current;
+    inputRef.current.mouseDown(event.button === 0 ? -1 : 1, phase === 'ready');
   };
   const directionButtonDown = (event: ReactPointerEvent<HTMLButtonElement>,
                                direction: -1 | 1) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
     event.stopPropagation();
-    if (direction === -1) heldRef.current.buttonLeft = true;
-    else heldRef.current.buttonRight = true;
-    updateDirection();
-    queuedTapRef.current = directionRef.current;
+    inputRef.current.buttonDown(direction, phase === 'ready');
   };
-  const queueDirectionTap = (direction: -1 | 1) => { queuedTapRef.current = direction; };
+  const queueDirectionTap = (direction: -1 | 1) => inputRef.current.tap(direction);
   return { canvasRef, layout, phase, frame, message, phaseLabel, mouseDown,
     directionButtonDown, queueDirectionTap, toggle, reset };
 }

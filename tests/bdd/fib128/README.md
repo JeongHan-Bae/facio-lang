@@ -1,16 +1,16 @@
 # Fibonacci-128 machine BDD
 
-Two FacIO sources exercise the compiler and SUBLEQ VM: [`fib128.facio`](../tests/bdd/fib128/fib128.facio) computes
-Fibonacci modulo 2^128, and [`add128.facio`](../tests/bdd/fib128/add128.facio) tests the same four-word addition
+Two FacIO sources exercise the compiler and SUBLEQ VM: [`fib128.facio`](fib128.facio) computes
+Fibonacci modulo 2^128, and [`add128.facio`](add128.facio) tests the same four-word addition
 independently. `facioc` compiles both to real Program Images. Native and WASM execute identical image bytes.
 
 ## One source of expected values
 
-[`fibonacci128.feature`](../tests/bdd/fib128/fibonacci128.feature) is the only checked-in table of expected numbers. Its
+[`fibonacci128.feature`](fibonacci128.feature) is the only checked-in table of expected numbers. Its
 Gherkin DataTables specify all 187 exact values F0–F186, five wrapped values at n=187, 188, 200, 256 and 1000, two
 negative-input cases, and ten four-word addition vectors. Each output word is a signed Int32 bit pattern in
 low-word-first order. Native JH-Simple-Cucumber steps and the
-direct [Node WASM test](../tests/wasm-node/fib128.test.mjs) read that feature. Tests do not maintain a second
+direct [Node WASM test](../../wasm-node/fib128.test.mjs) read that feature. Tests do not maintain a second
 expected-value JSON file.
 
 Build targets compile each source once, storing the Program Image and its SHA-256 under
@@ -46,6 +46,3 @@ ctest --test-dir build-native -R 'fib128|arithmetic-machine-review|machine-arith
 bash .github/workflows/test-scripts/build-wasm.sh release
 node --test tests/wasm-node/fib128.test.mjs
 ```
-
-Fibonacci-128 is an independent arithmetic baseline; the separate [Breakout contract](breakout.md) records the playable
-Web program and its own verification limits.

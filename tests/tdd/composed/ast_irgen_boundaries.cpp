@@ -21,15 +21,15 @@ using High = facio::compiler::implementations::HighIrGenerator::Result;
 Typed typed(std::string_view text) {
     const std::string source(text);
     auto tokens = facio::compiler::adapters::FlexScanner::scan(source);
-    if (!tokens) return jh::meta::unexpected{tokens.error()};
+    if (!tokens) return facio::compiler::CompileFailure{tokens.error(), {}, {}};
     auto parsed = facio::compiler::adapters::BisonParser{}.parse(*tokens);
-    if (!parsed) return jh::meta::unexpected{parsed.error()};
+    if (!parsed) return parsed.error();
     return facio::compiler::implementations::SemanticAstBuilder{}.build(std::move(*parsed));
 }
 
 High high(std::string_view text) {
     auto ast = typed(text);
-    if (!ast) return jh::meta::unexpected{ast.error()};
+    if (!ast) return jh::meta::unexpected{ast.error().code};
     return facio::compiler::implementations::HighIrGenerator{}.generate(*ast);
 }
 
@@ -44,11 +44,11 @@ void array_list_red_green() {
         tt::expect(saw_list, "list element order remains in IR");
     }
     auto mixed = typed("int values[2] = [1,true];");
-    tt::expect(!mixed && mixed.error() == CompileError::type_mismatch, "mixed element types rejected");
+    tt::expect(!mixed && mixed.error().code == CompileError::type_mismatch, "mixed element types rejected");
     auto mismatch = typed("int values[3] = [1,2];");
-    tt::expect(!mismatch && mismatch.error() == CompileError::type_mismatch, "array length mismatch rejected");
+    tt::expect(!mismatch && mismatch.error().code == CompileError::type_mismatch, "array length mismatch rejected");
     auto empty = typed("int values[1] = [];");
-    tt::expect(!empty && empty.error() == CompileError::syntax, "empty array value rejected by grammar");
+    tt::expect(!empty && empty.error().code == CompileError::syntax, "empty array value rejected by grammar");
 }
 
 void array_repeat_red_green() {
@@ -64,9 +64,9 @@ void array_repeat_red_green() {
         tt::expect(repeat_count == 1, "one repeat construction node emitted");
     }
     auto zero = typed("int values[1] = [1;0];");
-    tt::expect(!zero && zero.error() == CompileError::invalid_array_length, "zero repeat rejected");
+    tt::expect(!zero && zero.error().code == CompileError::invalid_array_length, "zero repeat rejected");
     auto runtime = typed("int n; int values[1] = [1;n];");
-    tt::expect(!runtime && runtime.error() == CompileError::invalid_array_length,
+    tt::expect(!runtime && runtime.error().code == CompileError::invalid_array_length,
                "runtime repeat count rejected");
 }
 
@@ -82,15 +82,15 @@ void record_array_red_green() {
         tt::expect(read_array, "whole array field is a value, not a scalar element");
     }
     auto missing = typed("struct Board { int bricks[3]; }; Board b = Board { }; ");
-    tt::expect(!missing && missing.error() == CompileError::syntax,
+    tt::expect(!missing && missing.error().code == CompileError::syntax,
                "empty record literal is syntactically rejected");
     auto wrong = typed("struct Board { int bricks[3]; int score; }; "
                        "Board b = Board { bricks: [1;3] }; ");
-    tt::expect(!wrong && wrong.error() == CompileError::invalid_field,
+    tt::expect(!wrong && wrong.error().code == CompileError::invalid_field,
                "omitted record field rejected");
     auto duplicate = typed("struct Board { int bricks[3]; }; "
                            "Board b = Board { bricks: [1;3], bricks: [1;3] }; ");
-    tt::expect(!duplicate && duplicate.error() == CompileError::invalid_field,
+    tt::expect(!duplicate && duplicate.error().code == CompileError::invalid_field,
                "duplicate record field rejected");
 }
 
@@ -107,11 +107,11 @@ void unpack_overlap_red_green() {
     }
     auto overlap = typed("struct Pair { int x; int y; }; Pair p; int a; "
                          "unpack { x:a, y:a } = p;");
-    tt::expect(!overlap && overlap.error() == CompileError::overlapping_target,
+    tt::expect(!overlap && overlap.error().code == CompileError::overlapping_target,
                "same destination rejected");
     auto duplicate = typed("struct Pair { int x; int y; }; Pair p; int a; int b; "
                            "unpack { x:a, x:b } = p;");
-    tt::expect(!duplicate && duplicate.error() == CompileError::invalid_field,
+    tt::expect(!duplicate && duplicate.error().code == CompileError::invalid_field,
                "duplicate source field rejected independently");
 }
 
@@ -130,16 +130,16 @@ void dynamic_overlap_red_green() {
                    "proven distinct targets need no dynamic check");
     auto identical = typed("struct Pair { int x; int y; }; Pair p; int data[3]; "
                            "unpack { x:data[0], y:data[0] } = p;");
-    tt::expect(!identical && identical.error() == CompileError::overlapping_target,
+    tt::expect(!identical && identical.error().code == CompileError::overlapping_target,
                "statically equal indexed targets rejected");
 }
 
 void atomic_assignment_red_green() {
     auto input_write = typed("input int x; x = 1;");
-    tt::expect(!input_write && input_write.error() == CompileError::readonly_target,
+    tt::expect(!input_write && input_write.error().code == CompileError::readonly_target,
                "host input is read-only");
     auto type_error = typed("int x; x = true;");
-    tt::expect(!type_error && type_error.error() == CompileError::type_mismatch,
+    tt::expect(!type_error && type_error.error().code == CompileError::type_mismatch,
                "assignment type mismatch rejected");
     auto good = high("int x; int y; int divisor; x += 1 / divisor; (x,y) = (y,x);");
     tt::expect(bool(good), "compound and parallel assignments accepted");
@@ -168,7 +168,7 @@ void atomic_assignment_red_green() {
 void trapping_record_red_green() {
     auto compile_time_trap = typed("struct Board { int bricks[3]; }; "
         "Board board = Board { bricks: [1 / 0; 3] }; ");
-    tt::expect(!compile_time_trap && compile_time_trap.error() == CompileError::constant_trap,
+    tt::expect(!compile_time_trap && compile_time_trap.error().code == CompileError::constant_trap,
                "trapping aggregate in required constant context reports WouldTrap");
     auto ir = high("struct Board { int bricks[3]; }; Board board; int divisor; "
                    "board = Board { bricks: [1 / divisor; 3] }; ");
@@ -250,7 +250,7 @@ void known_unknown_trap_red_green() {
         tt::expect(local_unknown, "single source assignment does not imply Known(value)");
     }
     auto invalid = typed("const int K = 1 / 0;");
-    tt::expect(!invalid && invalid.error() == CompileError::constant_trap,
+    tt::expect(!invalid && invalid.error().code == CompileError::constant_trap,
                "required constant with trap rejected");
 }
 
@@ -289,19 +289,18 @@ void short_circuit_red_green() {
 
 void semantic_context_red_green() {
     auto recursive = typed("procedure f() { f(); } f();");
-    tt::expect(!recursive && recursive.error() == CompileError::recursive_call,
+    tt::expect(!recursive && recursive.error().code == CompileError::recursive_call,
                "direct recursion rejected after call graph analysis");
     auto duplicate = typed("procedure f(int x) { int x; } f(1);");
-    tt::expect(!duplicate && duplicate.error() == CompileError::duplicate_name,
+    tt::expect(!duplicate && duplicate.error().code == CompileError::duplicate_name,
                "parameter and outermost local share scope");
-    auto bad_host = typed("input bool flag;");
-    tt::expect(!bad_host && bad_host.error() == CompileError::type_mismatch,
-               "host-visible leaf must be int");
+    auto boolean_root = typed("input bool flag;");
+    tt::expect(bool(boolean_root), "boolean Input root binds as a language value");
     auto break_outside = typed("break;");
-    tt::expect(!break_outside && break_outside.error() == CompileError::invalid_control,
+    tt::expect(!break_outside && break_outside.error().code == CompileError::invalid_control,
                "break outside loop rejected");
     auto unknown = typed("int x; x = missing;");
-    tt::expect(!unknown && unknown.error() == CompileError::unknown_name,
+    tt::expect(!unknown && unknown.error().code == CompileError::unknown_name,
                "unbound name rejected");
     auto legal = high("procedure f(int x) { while (x) { break; } return; } f(1);");
     tt::expect(bool(legal), "nonrecursive call and loop control accepted");
@@ -320,7 +319,7 @@ void aggregate_projection_red_green() {
     }
     auto red = typed("struct Pair { int x; int y; }; "
         "const int N = Pair { x: 3, y: 1 / 0 }.x;");
-    tt::expect(!red && red.error() == CompileError::constant_trap,
+    tt::expect(!red && red.error().code == CompileError::constant_trap,
                "unselected field trap still rejects required constant");
     auto runtime = high("struct Pair { int x; int y; }; int result; int divisor; "
         "result = Pair { x: 3, y: 1 / divisor }.x;");
@@ -342,10 +341,10 @@ void short_circuit_left_risk_red_green() {
                    "short-circuit retains left constructor trap risk");
     }
     auto unknown_name = typed("bool result; result = false && undeclared_name;");
-    tt::expect(!unknown_name && unknown_name.error() == CompileError::unknown_name,
+    tt::expect(!unknown_name && unknown_name.error().code == CompileError::unknown_name,
                "short-circuit does not bypass static name checking");
     auto bad_type = typed("bool result; result = false && (true + 1);");
-    tt::expect(!bad_type && bad_type.error() == CompileError::type_mismatch,
+    tt::expect(!bad_type && bad_type.error().code == CompileError::type_mismatch,
                "short-circuit does not bypass static type checking");
 }
 

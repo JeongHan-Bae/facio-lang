@@ -57,6 +57,8 @@ jobs:
           bash .github/workflows/test-scripts/build-sample.sh
       - name: Test WASM machine directly in Node
         run: npm --prefix showcase run test:vm
+      - name: Test Showcase input scheduling in Node
+        run: npm --prefix showcase run test:input
       - name: Install showcase dependencies and Chromium
         run: |
           npm ci --prefix showcase

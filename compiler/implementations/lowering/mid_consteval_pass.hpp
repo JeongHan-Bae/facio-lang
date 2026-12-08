@@ -8,6 +8,8 @@
 
 namespace facio::compiler::implementations {
 
+[[nodiscard]] CompileError mid_compile_error(MidExecutionError reason) noexcept;
+
 struct MidConstevalRequest {
     domain::typed_ir::SymbolId symbol;
     domain::typed_ir::ExprId expression;
@@ -29,7 +31,8 @@ public:
 class MidConstevalPass {
 public:
     [[nodiscard]] static MidPassOutcome execute(domain::mid_ir::Program& program,
-                                                 const MidConstevalPlan& plan) noexcept;
+                                                 const MidConstevalPlan& plan,
+                                                 MidConstevalLimits limits = {}) noexcept;
 };
 class MidConstevalSimplifier {
 public:

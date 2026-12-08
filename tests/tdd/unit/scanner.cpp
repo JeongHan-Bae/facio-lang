@@ -2,6 +2,9 @@
 #include <jh/test/tiny_test/tiny_test.hpp>
 #include "adapters/flex_bison/flex_scanner.hpp"
 
+#include <array>
+#include <string>
+
 namespace tests {
 namespace tt = jh::test::tiny_test;
 using facio::compiler::adapters::FlexScanner;
@@ -62,6 +65,35 @@ void consteval_keywords_and_prefixes() {
                (*tokens)[3].kind == TokenKind::identifier,
                "keyword prefixes remain ordinary identifiers");
 }
+
+void every_reserved_word_uses_complete_spelling() {
+    constexpr std::array<std::pair<std::string_view, TokenKind>, 26> words{{
+        {"int", TokenKind::int_kw}, {"bool", TokenKind::bool_kw},
+        {"const", TokenKind::const_kw}, {"consteval", TokenKind::consteval_kw},
+        {"function", TokenKind::function_kw}, {"input", TokenKind::input_kw},
+        {"output", TokenKind::output_kw}, {"struct", TokenKind::struct_kw},
+        {"procedure", TokenKind::procedure_kw}, {"if", TokenKind::if_kw},
+        {"else", TokenKind::else_kw}, {"while", TokenKind::while_kw},
+        {"return", TokenKind::return_kw}, {"break", TokenKind::break_kw},
+        {"continue", TokenKind::continue_kw}, {"unpack", TokenKind::unpack_kw},
+        {"true", TokenKind::true_kw}, {"false", TokenKind::false_kw},
+        {"present", TokenKind::present_kw}, {"yield", TokenKind::yield_kw},
+        {"halt", TokenKind::halt_kw}, {"wait_input", TokenKind::wait_input_kw},
+        {"trap", TokenKind::trap_kw}, {"into", TokenKind::into_kw},
+        {"template", TokenKind::template_kw}, {"requires", TokenKind::requires_kw},
+    }};
+    for (const auto& [spelling, kind] : words) {
+        const auto reserved = FlexScanner::scan(spelling);
+        tt::expect(reserved && reserved->size() == 2 && (*reserved)[0].kind == kind &&
+                   (*reserved)[0].source.begin == 0 &&
+                   (*reserved)[0].source.end == spelling.size(),
+                   "complete reserved spelling has one dedicated token");
+        const auto longer = FlexScanner::scan(std::string(spelling) + "_value");
+        tt::expect(longer && longer->size() == 2 &&
+                   (*longer)[0].kind == TokenKind::identifier,
+                   "keyword prefix with suffix is a single ordinary identifier");
+    }
+}
 }
 
 template<> struct jh::test::tiny_test::test<"scanner longest match"> :
@@ -72,10 +104,13 @@ template<> struct jh::test::tiny_test::test<"scanner repeat"> :
     jh::test::tiny_test::test_definition<"scanner repeat", &tests::repeat_scan> {};
 template<> struct jh::test::tiny_test::test<"scanner consteval keywords"> :
     jh::test::tiny_test::test_definition<"scanner consteval keywords", &tests::consteval_keywords_and_prefixes> {};
+template<> struct jh::test::tiny_test::test<"scanner reserved words"> :
+    jh::test::tiny_test::test_definition<"scanner reserved words", &tests::every_reserved_word_uses_complete_spelling> {};
 template<> struct jh::test::tiny_test::session<"scanner unit"> :
     jh::test::tiny_test::session_definition<"scanner unit",
         jh::test::tiny_test::test<"scanner longest match">,
         jh::test::tiny_test::test<"scanner spans">,
         jh::test::tiny_test::test<"scanner repeat">,
-        jh::test::tiny_test::test<"scanner consteval keywords">> {};
+        jh::test::tiny_test::test<"scanner consteval keywords">,
+        jh::test::tiny_test::test<"scanner reserved words">> {};
 namespace tests { [[maybe_unused]] const tt::session<"scanner unit"> registered{}; }

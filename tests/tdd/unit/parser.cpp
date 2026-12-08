@@ -82,7 +82,7 @@ void consteval_result_required() {
         {semicolon, ";"}, {right_brace, "}"},
     });
     const auto parsed = facio::compiler::adapters::BisonParser{}.parse(tokens);
-    tt::expect(!parsed && parsed.error() == facio::compiler::CompileError::syntax,
+    tt::expect(!parsed && parsed.error().code == facio::compiler::CompileError::syntax,
                "CE-001 rejects consteval function without explicit result type");
 }
 
@@ -109,17 +109,17 @@ void invalid_tokens_and_order() {
     using enum TokenKind;
     auto missing = sequence({{halt_kw,"halt"},{left_paren,"("},{right_paren,")"}});
     auto result = facio::compiler::adapters::BisonParser{}.parse(missing);
-    tt::expect(!result && result.error() == facio::compiler::CompileError::syntax, "missing semicolon rejected");
+    tt::expect(!result && result.error().code == facio::compiler::CompileError::syntax, "missing semicolon rejected");
     auto order = sequence({{halt_kw,"halt"},{left_paren,"("},{right_paren,")"},
         {semicolon,";"},{int_kw,"int"},{identifier,"x"},{semicolon,";"}});
     result = facio::compiler::adapters::BisonParser{}.parse(order);
-    tt::expect(!result && result.error() == facio::compiler::CompileError::syntax,
+    tt::expect(!result && result.error().code == facio::compiler::CompileError::syntax,
                "global declaration after entry rejected");
     auto early_end = sequence({{halt_kw,"halt"},{left_paren,"("},{right_paren,")"},
         {semicolon,";"}});
     early_end.insert(early_end.begin(), Token{TokenKind::end, {0,0}, {}});
     result = facio::compiler::adapters::BisonParser{}.parse(early_end);
-    tt::expect(!result && result.error() == facio::compiler::CompileError::syntax,
+    tt::expect(!result && result.error().code == facio::compiler::CompileError::syntax,
                "premature EOF token cannot hide later tokens");
 }
 
@@ -244,6 +244,8 @@ void assignment_shape_and_malformed_stream() {
     auto bad_kind = sequence({{identifier,"x"},{assign,"="},{decimal,"1"},{semicolon,";"}});
     bad_kind[2].kind = static_cast<TokenKind>(255);
     tt::expect(!parser.parse(bad_kind), "unknown token enum rejected");
+    bad_kind[2].kind = template_less;
+    tt::expect(!parser.parse(bad_kind), "parser-private template marker cannot be supplied by a caller");
     bad_kind[2].kind = decimal;
     bad_kind.pop_back();
     tt::expect(!parser.parse(bad_kind), "missing EOF rejected");
@@ -260,14 +262,14 @@ void deterministic_token_mutations() {
         auto mutated = baseline;
         mutated.erase(mutated.begin() + static_cast<std::ptrdiff_t>(i));
         const auto result = parser.parse(mutated);
-        tt::expect(result || result.error() == facio::compiler::CompileError::syntax,
+        tt::expect(result || result.error().code == facio::compiler::CompileError::syntax,
                    "token deletion yields AST or syntax error, never internal error");
     }
     for (unsigned raw = 0; raw <= 255; ++raw) {
         auto mutated = baseline;
         mutated[2].kind = static_cast<TokenKind>(raw);
         const auto result = parser.parse(mutated);
-        tt::expect(result || result.error() == facio::compiler::CompileError::syntax,
+        tt::expect(result || result.error().code == facio::compiler::CompileError::syntax,
                    "all byte-sized token kinds fail or parse deterministically");
     }
     tt::expect(bool(parser.parse(baseline)), "baseline reparses after mutation corpus");

@@ -181,6 +181,7 @@ bool commit_regions_ok(const o::Program& program) {
     for (const auto& operation : program.operations) {
         if (const auto* check = std::get_if<o::CheckDisjoint>(&operation.node)) {
             if (assignment || check->targets.empty()) return false;
+            if (check->check_only) continue;
             assignment = check;
             phase = Phase::evaluate;
             prepared.clear();
@@ -267,7 +268,10 @@ jh::meta::expected<bool, CompileError> verify_impl(const o::Program& p) {
     std::uint64_t static_cells = 0;
     for (const auto& symbol : p.symbols) {
         if (symbol.static_cells &&
-            (symbol.kind != o::SymbolKind::constant || symbol.static_cells->size() != sizes[symbol.type]))
+            ((symbol.kind != o::SymbolKind::constant &&
+              symbol.kind != o::SymbolKind::global &&
+              symbol.kind != o::SymbolKind::output) ||
+             symbol.static_cells->size() != sizes[symbol.type]))
             return fail<bool>(CompileError::invalid_semantic_ast);
         static_cells += sizes[symbol.type];
         if (static_cells > max_memory_cells) return fail<bool>(CompileError::program_too_large);

@@ -9,9 +9,13 @@ const int LOSE = 2;
 const int READY_LEFT = -2;
 const int READY_RIGHT = 2;
 
-struct Vec2 { int x; int y; };
-struct Ball { Vec2 position; Vec2 velocity; int radius; };
-struct Paddle { Vec2 position; int width; int height; };
+template<int Scale>
+struct FixedVec2 { int x; int y; };
+template<int Scale>
+struct Ball { FixedVec2<Scale> position; FixedVec2<Scale> velocity; int radius; };
+template<int Scale>
+struct Paddle { FixedVec2<Scale> position; int width; int height; };
+template<int Scale>
 struct GameConfig {
     int coordinate_scale;
     int screen_width;
@@ -25,10 +29,11 @@ struct GameConfig {
     int brick_width;
     int brick_height;
 };
+template<int Scale>
 struct Frame {
-    GameConfig config;
-    Ball ball;
-    Paddle paddle;
+    GameConfig<Scale> config;
+    Ball<Scale> ball;
+    Paddle<Scale> paddle;
     int frame_id;
     int game_status;
     int score;
@@ -36,40 +41,31 @@ struct Frame {
     int bricks[BRICK_COUNT];
 };
 
-consteval function int integer_sqrt(int target) {
-    int low = 0;
-    int high = RADIUS;
-    while (low < high) {
-        int middle = (low + high + 1) / 2;
-        if (middle * middle <= target) {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    return low;
-}
-
 consteval function int[RADIUS] generate_sqrt_table() {
     int table[RADIUS];
-    int d = 0;
-    while (d < RADIUS) {
-        table[d] = integer_sqrt(RADIUS * RADIUS - d * d - 1);
-        d += 1;
+    int distance = 0;
+    int height = RADIUS - 1;
+    while (distance < RADIUS) {
+        int last_distance_squared = RADIUS * RADIUS - height * height - 1;
+        while (distance < RADIUS && distance * distance <= last_distance_squared) {
+            table[distance] = height;
+            distance += 1;
+        }
+        height -= 1;
     }
     return table;
 }
 
 const int sqrt_table[RADIUS] = generate_sqrt_table();
 input int direction;
-output Frame frame;
+output Frame<SCALE> frame;
 int row_remaining[ROWS];
 bool has_empty_row;
 
 procedure initialize_frame() {
     int i = 0;
     int row = 0;
-    frame.config = GameConfig {
+    frame.config = GameConfig<SCALE> {
         coordinate_scale: SCALE,
         screen_width: 640 * SCALE,
         screen_height: 480 * SCALE,
@@ -82,13 +78,13 @@ procedure initialize_frame() {
         brick_width: 56 * SCALE,
         brick_height: 18 * SCALE
     };
-    frame.ball = Ball {
-        position: Vec2 { x: 320 * SCALE, y: 360 * SCALE },
-        velocity: Vec2 { x: 3 * SCALE, y: -4 * SCALE },
+    frame.ball = Ball<SCALE> {
+        position: FixedVec2<SCALE> { x: 320 * SCALE, y: 360 * SCALE },
+        velocity: FixedVec2<SCALE> { x: 3 * SCALE, y: -4 * SCALE },
         radius: RADIUS
     };
-    frame.paddle = Paddle {
-        position: Vec2 { x: 272 * SCALE, y: 450 * SCALE },
+    frame.paddle = Paddle<SCALE> {
+        position: FixedVec2<SCALE> { x: 272 * SCALE, y: 450 * SCALE },
         width: 96 * SCALE,
         height: 12 * SCALE
     };
@@ -107,18 +103,40 @@ procedure initialize_frame() {
     has_empty_row = false;
 }
 
+template<int Scale>
+procedure move_paddle(int motion, int current_x, int width, int screen_width,
+                      into int next_x) {
+    int candidate = current_x;
+    if (motion < 0) {
+        candidate -= 5 * Scale;
+    } else if (motion > 0) {
+        candidate += 5 * Scale;
+    }
+    if (candidate < 0) {
+        candidate = 0;
+    }
+    if (candidate + width > screen_width) {
+        candidate = screen_width - width;
+    }
+    next_x = candidate;
+}
+
 procedure update_paddle() {
-    if (direction < 0) {
-        frame.paddle.position.x -= 5 * SCALE;
-    } else if (direction > 0) {
-        frame.paddle.position.x += 5 * SCALE;
+    move_paddle<SCALE>(direction, frame.paddle.position.x, frame.paddle.width,
+                       frame.config.screen_width, frame.paddle.position.x);
+}
+
+procedure register_brick_hit(int index, int previous_velocity,
+                             into int next_velocity) {
+    int hit_row = index / COLS;
+    frame.bricks[index] = 0;
+    row_remaining[hit_row] -= 1;
+    if (row_remaining[hit_row] == 0) {
+        has_empty_row = true;
     }
-    if (frame.paddle.position.x < 0) {
-        frame.paddle.position.x = 0;
-    }
-    if (frame.paddle.position.x + frame.paddle.width > frame.config.screen_width) {
-        frame.paddle.position.x = frame.config.screen_width - frame.paddle.width;
-    }
+    frame.remaining_bricks -= 1;
+    frame.score += 10;
+    next_velocity = 0 - previous_velocity;
 }
 
 procedure sweep_x(int distance) {
@@ -173,15 +191,7 @@ procedure sweep_x(int distance) {
     }
     frame.ball.position.x = best;
     if (chosen >= 0) {
-        int hit_row = chosen / COLS;
-        frame.bricks[chosen] = 0;
-        row_remaining[hit_row] -= 1;
-        if (row_remaining[hit_row] == 0) {
-            has_empty_row = true;
-        }
-        frame.remaining_bricks -= 1;
-        frame.score += 10;
-        frame.ball.velocity.x = 0 - frame.ball.velocity.x;
+        register_brick_hit(chosen, frame.ball.velocity.x, frame.ball.velocity.x);
     }
     if (frame.ball.position.x < frame.ball.radius) {
         frame.ball.position.x = frame.ball.radius;
@@ -248,15 +258,7 @@ procedure sweep_y(int distance) {
     }
     frame.ball.position.y = best;
     if (chosen >= 0) {
-        int hit_row = chosen / COLS;
-        frame.bricks[chosen] = 0;
-        row_remaining[hit_row] -= 1;
-        if (row_remaining[hit_row] == 0) {
-            has_empty_row = true;
-        }
-        frame.remaining_bricks -= 1;
-        frame.score += 10;
-        frame.ball.velocity.y = 0 - frame.ball.velocity.y;
+        register_brick_hit(chosen, frame.ball.velocity.y, frame.ball.velocity.y);
     }
     if (frame.ball.position.y < frame.ball.radius) {
         frame.ball.position.y = frame.ball.radius;
@@ -287,6 +289,20 @@ procedure sweep_y(int distance) {
     }
 }
 
+procedure split_velocity(int velocity, int remainder, into int delta, into int next_remainder) {
+    int calculated_delta = velocity / 4;
+    int calculated_remainder = remainder + velocity % 4;
+    if (calculated_remainder >= 4) {
+        calculated_delta += 1;
+        calculated_remainder -= 4;
+    } else if (calculated_remainder <= -4) {
+        calculated_delta -= 1;
+        calculated_remainder += 4;
+    }
+    delta = calculated_delta;
+    next_remainder = calculated_remainder;
+}
+
 procedure advance_ball() {
     int substep = 0;
     int x_remainder = 0;
@@ -294,24 +310,10 @@ procedure advance_ball() {
     while (substep < 4) {
         int old_vx = frame.ball.velocity.x;
         int old_vy = frame.ball.velocity.y;
-        int dx = old_vx / 4;
-        int dy = old_vy / 4;
-        x_remainder += old_vx % 4;
-        if (x_remainder >= 4) {
-            dx += 1;
-            x_remainder -= 4;
-        } else if (x_remainder <= -4) {
-            dx -= 1;
-            x_remainder += 4;
-        }
-        y_remainder += old_vy % 4;
-        if (y_remainder >= 4) {
-            dy += 1;
-            y_remainder -= 4;
-        } else if (y_remainder <= -4) {
-            dy -= 1;
-            y_remainder += 4;
-        }
+        int dx = 0;
+        int dy = 0;
+        split_velocity(old_vx, x_remainder, dx, x_remainder);
+        split_velocity(old_vy, y_remainder, dy, y_remainder);
         sweep_x(dx);
         if (frame.ball.velocity.x != old_vx) {
             x_remainder = 0;

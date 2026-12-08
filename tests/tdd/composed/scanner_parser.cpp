@@ -140,7 +140,7 @@ void deterministic_source_mutations() {
         tt::expect(bool(tokens), "mutated source scans to invalid token");
         if (!tokens) return;
         const auto parsed = parser.parse(*tokens);
-        tt::expect(!parsed && parsed.error() == facio::compiler::CompileError::syntax,
+        tt::expect(!parsed && parsed.error().code == facio::compiler::CompileError::syntax,
                    "invalid byte at deterministic offset gives syntax code");
     }
     const auto tokens = facio::compiler::adapters::FlexScanner::scan(baseline);

@@ -57,9 +57,11 @@ void arithmetic_oracle() {
 }
 
 void int32_boundary_oracle() {
-    auto both = load("output int a; output int b; output int c; output int d; output int e; "
-        "a = 2147483647 + 1; b = -(-2147483648); "
-        "c = -2147483648 / -1; d = -2147483648 % -1; e = -7 % 3; present();");
+    auto both = load("struct Boundary { int a; int b; int c; int d; int e; }; "
+        "output Boundary result; "
+        "result.a = 2147483647 + 1; result.b = -(-2147483648); "
+        "result.c = -2147483648 / -1; result.d = -2147483648 % -1; "
+        "result.e = -7 % 3; present();");
     tt::expect(bool(both), "Int32 boundary program loads independently");
     if (!both) return;
     auto source = both->source.run(1000);
@@ -71,10 +73,14 @@ void int32_boundary_oracle() {
                                       -2147483647 - 1, 0, -1};
     const auto& left = both->source.last_snapshot().outputs;
     const auto& right = both->middle.last_snapshot().outputs;
-    tt::expect(left.size() == 5 && right.size() == 5, "five boundary outputs present");
-    if (left.size() != 5 || right.size() != 5) return;
+    tt::expect(left.size() == 1 && right.size() == 1 &&
+               left[0].second.fields.size() == 5 && right[0].second.fields.size() == 5,
+               "one complete boundary root contains five fields");
+    if (left.size() != 1 || right.size() != 1 ||
+        left[0].second.fields.size() != 5 || right[0].second.fields.size() != 5) return;
     for (std::size_t i = 0; i < 5; ++i)
-        tt::expect(left[i].second.scalar == expected[i] && right[i].second.scalar == expected[i],
+        tt::expect(left[0].second.fields[i].second.scalar == expected[i] &&
+                   right[0].second.fields[i].second.scalar == expected[i],
                    "both implementations match hand-computed Int32 result");
 }
 
@@ -91,16 +97,17 @@ void l1_and_l3_oracles() {
                    projection->middle.storage()[0].scalar == 0,
                    "L1 hand oracle is first divide-by-zero, no target write");
     }
-    auto overlap = load("input int i; input int j; input int divisor; output int data[2]; "
-        "(data[i], data[j]) = (1, 1 / divisor);");
+    auto overlap = load("struct Inputs { int i; int j; int divisor; }; "
+        "input Inputs inputs; output int data[2]; "
+        "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
     tt::expect(bool(overlap), "L3 program loads independently");
     if (!overlap) return;
     auto source = overlap->source.run(1000);
     auto middle = overlap->middle.run(1000);
     tt::expect(!source && source.error() == r::Error::overlap &&
                !middle && middle.error() == MidExecutionError::target_overlap &&
-               overlap->source.storage()[3].elements[0].scalar == 0 &&
-               overlap->middle.storage()[3].elements[0].scalar == 0,
+               overlap->source.storage()[1].elements[0].scalar == 0 &&
+               overlap->middle.storage()[1].elements[0].scalar == 0,
                "L3 hand oracle is overlap before right-side division");
 }
 
@@ -129,18 +136,18 @@ void l2_short_circuit_oracle() {
 }
 
 void l4_and_l5_oracles() {
-    auto atomic = load("output int x; output int y; int divisor; "
-        "x = 1; (x,y) = (2, 1 / divisor);");
+    auto atomic = load("struct Result { int x; int y; }; output Result result; int divisor; "
+        "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
     tt::expect(bool(atomic), "L4 program loads independently");
     if (atomic) {
         auto source = atomic->source.run(1000);
         auto middle = atomic->middle.run(1000);
         tt::expect(!source && source.error() == r::Error::divide_by_zero &&
                    !middle && middle.error() == MidExecutionError::division_by_zero &&
-                   atomic->source.storage()[0].scalar == 1 &&
-                   atomic->middle.storage()[0].scalar == 1 &&
-                   atomic->source.storage()[1].scalar == 0 &&
-                   atomic->middle.storage()[1].scalar == 0,
+                   atomic->source.storage()[0].fields[0].second.scalar == 1 &&
+                   atomic->middle.storage()[0].fields[0].second.scalar == 1 &&
+                   atomic->source.storage()[0].fields[1].second.scalar == 0 &&
+                   atomic->middle.storage()[0].fields[1].second.scalar == 0,
                    "L4 hand oracle keeps earlier x=1, rejects partial current write");
     }
     auto repeated = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");

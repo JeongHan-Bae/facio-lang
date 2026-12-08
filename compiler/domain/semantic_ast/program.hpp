@@ -47,6 +47,7 @@ struct Symbol {
     SourceSpan source;
     std::optional<ConstantValue> evaluated;
     bool compile_time_only = false;
+    bool materialized_binding = false;
 };
 struct Expression {
     TypeId type;
@@ -56,6 +57,7 @@ struct Expression {
     bool may_trap;
     SourceSpan source;
     std::optional<ConstantValue> evaluated;
+    bool source_eligible = false;
 };
 struct Place {
     TypeId type;
@@ -69,12 +71,15 @@ struct Statement {
     bool may_suspend;
     bool needs_dynamic_overlap_check;
     SourceSpan source;
+    std::vector<std::optional<ast::PlaceId>> output_actuals;
 };
 struct Procedure {
     std::string name;
     std::vector<TypeId> parameters;
     ast::BlockId body;
     SourceSpan source;
+    std::vector<ast::ParameterMode> parameter_modes;
+    std::vector<SymbolId> parameter_symbols;
 };
 struct ConstevalFunction {
     std::string name;
@@ -82,6 +87,7 @@ struct ConstevalFunction {
     std::vector<TypeId> parameters;
     ast::BlockId body;
     SourceSpan source;
+    std::vector<SymbolId> parameter_symbols;
 };
 
 // Each fact vector has the same index as its raw AST arena. The raw tree remains
@@ -90,6 +96,10 @@ struct Program {
     ast::Program syntax;
     std::vector<Type> types;
     std::vector<Symbol> symbols;
+    std::vector<std::optional<SymbolId>> global_symbols;
+    std::optional<SymbolId> input_root;
+    std::optional<SymbolId> output_root;
+    std::vector<std::vector<SymbolId>> block_symbols;
     std::vector<std::optional<Expression>> expressions;
     std::vector<std::optional<Place>> places;
     std::vector<std::optional<Statement>> statements;

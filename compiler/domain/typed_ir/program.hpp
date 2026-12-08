@@ -48,6 +48,7 @@ enum class BinaryOp : std::uint8_t {
 };
 struct Integer { std::string digits; };
 struct Boolean { bool value; };
+struct ZeroValue {};
 struct Read { SymbolId symbol; };
 struct Group { ExprId inner; };
 struct Unary { UnaryOp op; ExprId operand; };
@@ -59,7 +60,7 @@ struct ConstructRecord { std::string type_name; std::vector<FieldValue> fields; 
 struct ConstructArrayList { std::vector<ExprId> elements; };
 struct ConstructArrayRepeat { ExprId value; ExprId count; bool evaluate_value_once = true; };
 struct ConstevalCall { std::string name; std::vector<ExprId> arguments; };
-using ValueNode = std::variant<Integer, Boolean, Read, Group, Unary, Binary,
+using ValueNode = std::variant<Integer, Boolean, ZeroValue, Read, Group, Unary, Binary,
                                ExtractField, CheckedIndex, ConstructRecord,
                                ConstructArrayList, ConstructArrayRepeat, ConstevalCall>;
 enum class ConstState : std::uint8_t { unknown, known, would_trap };
@@ -86,11 +87,16 @@ struct Place {
 };
 
 enum class AssignOp : std::uint8_t { replace, add, subtract };
+enum class ParameterMode : std::uint8_t { value, into };
 struct Assign { PlaceId target; AssignOp op; ExprId value; };
 struct ParallelAssign { std::vector<PlaceId> targets; std::vector<ExprId> values; };
 struct UnpackBinding { std::string field; PlaceId target; SourceSpan source; };
 struct Unpack { std::vector<UnpackBinding> bindings; ExprId value; };
-struct Call { ProcedureId procedure; std::vector<ExprId> arguments; };
+struct Call {
+    ProcedureId procedure;
+    std::vector<ExprId> arguments;
+    std::vector<std::optional<PlaceId>> output_actuals;
+};
 enum class IntrinsicKind : std::uint8_t { present, yield, halt, wait_input, trap };
 struct Intrinsic { IntrinsicKind kind; };
 struct If { ExprId condition; BlockId then_block; std::optional<StmtId> else_branch; };
@@ -127,7 +133,13 @@ struct Declaration { SymbolId symbol; std::optional<ExprId> extent; std::optiona
 enum class GlobalKind : std::uint8_t { record, declaration };
 struct GlobalItem { GlobalKind kind; std::uint32_t index; SourceSpan source; };
 struct Block { std::vector<Declaration> declarations; std::vector<StmtId> statements; SourceSpan source; };
-struct Procedure { std::string name; std::vector<SymbolId> parameters; BlockId body; SourceSpan source; };
+struct Procedure {
+    std::string name;
+    std::vector<SymbolId> parameters;
+    BlockId body;
+    SourceSpan source;
+    std::vector<ParameterMode> parameter_modes;
+};
 struct ConstevalFunction {
     std::string name;
     TypeId result;

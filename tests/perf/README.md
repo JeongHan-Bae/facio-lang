@@ -1,7 +1,7 @@
 # Benchmark evidence
 
 All measured image sizes, Guest Cycle Counts, timings and memory-footprint observations for this repository belong here
-or in the [example benchmark ledger](../examples/docs/benchmark.md). Machine limits, build flags and semantic equality
+or in the [example benchmark ledger](../../examples/docs/benchmark.md). Machine limits, build flags and semantic equality
 checks are specified in their respective contract documents. Measurements below are observations from particular builds
 and browser runs, not acceptance thresholds.
 
@@ -24,7 +24,7 @@ CPU array occupies 1,572,864 bytes (1.5 MiB). Observed linear-memory offsets for
 240 bytes for `Machine::load`, 224 bytes for Bridge `vm_load_full`, and 128 bytes for `Machine::run`. Those per-function
 values do not establish whole-call-stack peak usage.
 
-The [Breakout benchmark script](../tests/perf/benchmark_breakout.py) checks 11 states against an independent 74-Cell
+The [Breakout benchmark script](benchmark_breakout.py) checks 11 states against an independent 74-Cell
 physics oracle before comparing Guest cycles. The shipped variant reduced the expensive corner and half-cleared cases
 while slightly increasing some full-board cases. One vertical path after the rightmost two columns were cleared took
 222,425 Guest instructions, above the earlier 200,000-instruction host callback cap. Raising the callback cap to 800,000
@@ -36,7 +36,7 @@ preview. This is no worst-case proof for every reachable Tick.
 An earlier browser benchmark compared Debug and Release using the same compiled Breakout image from the initial frame
 through LOSE at Tick 132. All 133 complete 74-Cell frames and every publication's Guest Cycle Count agreed; the final
 count was 19,265,088. VM timing excluded module download, JSON parsing and page rendering. The browser-only machine
-benchmark was retired when direct [Node WASM tests](../tests/wasm-node/cross-runtime.test.mjs) took ownership of VM
+benchmark was retired when direct [Node WASM tests](../wasm-node/cross-runtime.test.mjs) took ownership of VM
 comparison.
 
 The current Ready-preview image, run from the default initial frame through LOSE at Tick 132 with no preview inputs,
@@ -61,5 +61,5 @@ times.
 ## Matrix and Fibonacci examples
 
 The current Native scenario-cycle and JSON/image-size table is
-in [examples/docs/benchmark.md](../examples/docs/benchmark.md). The same scenarios have equal Guest cycles, full frames,
+in [examples/docs/benchmark.md](../../examples/docs/benchmark.md). The same scenarios have equal Guest cycles, full frames,
 PC, status and memory on Release WASM in the Node comparison.

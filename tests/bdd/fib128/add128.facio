@@ -8,19 +8,9 @@ struct U128 {
     int w3;
 };
 
-input int a0;
-input int a1;
-input int a2;
-input int a3;
-input int b0;
-input int b1;
-input int b2;
-input int b3;
-
-output int out0 = 0;
-output int out1 = 0;
-output int out2 = 0;
-output int out3 = 0;
+struct AddRequest { U128 left; U128 right; };
+input AddRequest request;
+output U128 result;
 
 U128 a = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
 U128 b = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
@@ -70,9 +60,9 @@ procedure add128_to_a() {
 }
 // END SHARED ADDITION
 
-a = U128 { w0: a0, w1: a1, w2: a2, w3: a3 };
-b = U128 { w0: b0, w1: b1, w2: b2, w3: b3 };
+a = request.left;
+b = request.right;
 add128_to_a();
-unpack { w0: out0, w1: out1, w2: out2, w3: out3 } = a;
+result = a;
 present();
 halt();

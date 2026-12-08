@@ -31,7 +31,7 @@ test('compiled Breakout starts, accepts keyboard input, pauses and restarts', as
   await expect(status).toHaveText('Paused');
   expect(Number(await paddleX.textContent())).toBeLessThan(272 * 256);
   const pausedFrame = await frameId.textContent();
-  await page.waitForTimeout(120);
+  await page.keyboard.press('ArrowLeft');
   await expect(frameId).toHaveText(pausedFrame ?? '');
 
   await page.keyboard.press('Enter');
@@ -227,10 +227,9 @@ test('a normal unattended game publishes LOSE and keeps its terminal frame', asy
   const finalFrame = await game.getByTestId('game-frame-id').textContent();
   expect(Number(finalFrame)).toBeGreaterThan(51);
   await expect(game.getByTestId('game-remaining')).toHaveText('49');
-  await page.waitForTimeout(120);
-  await expect(game.getByTestId('game-frame-id')).toHaveText(finalFrame ?? '');
   await page.keyboard.press('Space');
   await expect(game.getByTestId('game-status')).toHaveText('LOSE');
+  await expect(game.getByTestId('game-frame-id')).toHaveText(finalFrame ?? '');
 });
 
 test('compiler-generated final-brick variant renders WIN, halts and restarts', async ({ page }) => {
@@ -260,10 +259,9 @@ test('compiler-generated final-brick variant renders WIN, halts and restarts', a
   });
   expect(border.atBanner).toEqual(border.aboveBanner);
   const wonFrame = await frameId.textContent();
-  await page.waitForTimeout(120);
-  await expect(frameId).toHaveText(wonFrame ?? '');
   await page.keyboard.press('Space');
   await expect(status).toHaveText('WIN');
+  await expect(frameId).toHaveText(wonFrame ?? '');
   await page.keyboard.press('Enter');
   await expect(status).toHaveText('Ready');
   await expect(game.getByTestId('game-score')).toHaveText('490');

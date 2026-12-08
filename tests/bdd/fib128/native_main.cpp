@@ -52,15 +52,10 @@ std::optional<Cell> table_cell(const cucumber::DataTableRow& row, std::string_vi
 
 std::optional<Words> output_words(const Machine& machine) {
     const auto frame = machine.published_frame();
-    if (!frame || frame->size() != 4) return std::nullopt;
+    if (!frame || frame->size() != 1 || frame->front().name != "result" ||
+        frame->front().values.size() != 4) return std::nullopt;
     Words words{};
-    for (std::size_t i = 0; i < words.size(); ++i) {
-        const auto name = "out" + std::to_string(i);
-        const auto found = std::ranges::find_if(*frame,
-            [&](const subleq::runtime::ExportValue& item) { return item.name == name; });
-        if (found == frame->end() || found->values.size() != 1) return std::nullopt;
-        words[i] = found->values[0];
-    }
+    std::ranges::copy(frame->front().values, words.begin());
     return words;
 }
 
@@ -147,11 +142,9 @@ struct Suite {
 
     bool reset_add(const Words& left, const Words& right) {
         if (!add_machine.reset()) return false;
-        subleq::runtime::FrameSnapshot inputs;
-        for (std::size_t i = 0; i < 4; ++i)
-            inputs.push_back({"a" + std::to_string(i), {left[i]}});
-        for (std::size_t i = 0; i < 4; ++i)
-            inputs.push_back({"b" + std::to_string(i), {right[i]}});
+        std::vector<Cell> request(left.begin(), left.end());
+        request.insert(request.end(), right.begin(), right.end());
+        subleq::runtime::FrameSnapshot inputs{{"request", std::move(request)}};
         return add_machine.submit_inputs(inputs).has_value();
     }
 };
@@ -504,7 +497,7 @@ using Definition = cucumber::StepDefinition<
     cucumber::Given<"the VM is reset from that initial image", &Steps::reset_initial>,
     cucumber::Given<"one complete input version contains n = <int>", &Steps::complete_input>,
     cucumber::When<"the VM runs with a large instruction budget", &Steps::run_large>,
-    cucumber::Then<"exactly one present event publishes out0 = <int>, out1 = <int>, out2 = <int>, out3 = <int>", &Steps::published>,
+    cucumber::Then<"exactly one present event publishes result words <int>, <int>, <int>, <int>", &Steps::published>,
     cucumber::Then<"each output is a signed int32 value", &Steps::signed_outputs>,
     cucumber::Then<"resuming the VM reaches halt without another present", &Steps::resume_halt>,
     cucumber::Then<"subsequent run calls preserve that terminal state without new events", &Steps::terminal_sticky>,

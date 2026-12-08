@@ -40,22 +40,41 @@ enum class BinaryOp : std::uint8_t {
 enum class AssignOp : std::uint8_t { replace, add, subtract };
 enum class Storage : std::uint8_t { ordinary, input, output };
 
-struct TypeRef { std::string name; SourceSpan source; };
+struct TemplateArgument { ExprId value; SourceSpan source; };
+struct TypeRef {
+    std::string name;
+    SourceSpan source;
+    std::vector<TemplateArgument> template_arguments;
+};
 struct IntLiteral { std::string digits; };
 struct BoolLiteral { bool value; };
 struct Name { std::string value; };
 struct Grouped { ExprId inner; };
 struct Unary { UnaryOp op; ExprId operand; };
 struct Binary { BinaryOp op; ExprId left; ExprId right; };
-struct CallExpr { std::string name; std::vector<ExprId> arguments; };
+struct CallExpr {
+    std::string name;
+    std::vector<ExprId> arguments;
+    std::vector<TemplateArgument> template_arguments;
+};
 struct FieldAccess { ExprId base; std::string field; };
 struct IndexAccess { ExprId base; ExprId index; };
 struct FieldInitializer { std::string name; ExprId value; SourceSpan source; };
-struct RecordLiteral { std::string type_name; std::vector<FieldInitializer> fields; };
+struct RecordLiteral {
+    std::string type_name;
+    std::vector<FieldInitializer> fields;
+    std::vector<TemplateArgument> template_arguments;
+};
 struct ArrayList { std::vector<ExprId> elements; };
 struct ArrayRepeat { ExprId value; ExprId count; };
+struct ZeroInitializer {};
+struct BraceInitializer {
+    std::vector<ExprId> elements;
+    std::vector<FieldInitializer> fields;
+};
 using ExprNode = std::variant<IntLiteral, BoolLiteral, Name, Grouped, Unary, Binary, CallExpr,
-                              FieldAccess, IndexAccess, RecordLiteral, ArrayList, ArrayRepeat>;
+                              FieldAccess, IndexAccess, RecordLiteral, ArrayList, ArrayRepeat,
+                              ZeroInitializer, BraceInitializer>;
 struct Expression { ExprNode node; SourceSpan source; };
 
 struct FieldStep { std::string name; SourceSpan source; };
@@ -80,11 +99,13 @@ struct ConstantDecl {
 };
 struct FieldDecl { TypeRef type; std::string name; std::optional<ExprId> extent; SourceSpan source; };
 struct StructDef { std::string name; std::vector<FieldDecl> fields; SourceSpan source; };
+enum class ParameterMode : std::uint8_t { value, into };
 struct Parameter {
     TypeRef type;
     std::string name;
     SourceSpan source;
     std::optional<ExprId> extent = std::nullopt;
+    ParameterMode mode = ParameterMode::value;
 };
 struct ConstevalFunction {
     TypeRef result_type;
@@ -97,12 +118,25 @@ struct ConstevalFunction {
 using GlobalItem = std::variant<VariableDecl, ConstantDecl, StructDef, ConstevalFunction>;
 using LocalDecl = std::variant<VariableDecl, ConstantDecl>;
 struct Procedure { std::string name; std::vector<Parameter> parameters; BlockId body; SourceSpan source; };
+using TemplatableDecl = std::variant<StructDef, Procedure, ConstevalFunction>;
+struct TemplateDecl {
+    std::vector<Parameter> value_formals;
+    std::optional<ExprId> constraint;
+    TemplatableDecl declaration;
+    SourceSpan source;
+    SourceSpan head_source;
+    std::optional<SourceSpan> constraint_source;
+};
 
 struct Assignment { PlaceId target; AssignOp op; ExprId value; };
 struct ParallelAssignment { std::vector<PlaceId> targets; std::vector<ExprId> values; };
 struct UnpackBinding { std::string field; PlaceId target; SourceSpan source; };
 struct Unpack { std::vector<UnpackBinding> bindings; ExprId value; };
-struct Call { std::string name; std::vector<ExprId> arguments; };
+struct Call {
+    std::string name;
+    std::vector<ExprId> arguments;
+    std::vector<TemplateArgument> template_arguments;
+};
 struct IntrinsicCall { IntrinsicKind kind; SourceSpan source; };
 struct If {
     ExprId condition;
@@ -120,14 +154,19 @@ using StmtNode = std::variant<Assignment, ParallelAssignment, Unpack, Call,
 struct Statement { StmtNode node; SourceSpan source; };
 struct Block { std::vector<LocalDecl> declarations; std::vector<StmtId> statements; SourceSpan source; };
 
+enum class TopLevelKind : std::uint8_t { global, procedure, template_decl, statement };
+struct TopLevelItem { TopLevelKind kind; std::uint32_t index; SourceSpan source; };
+
 struct Program {
     std::vector<GlobalItem> globals;
     std::vector<Procedure> procedures;
+    std::vector<TemplateDecl> templates;
     std::vector<StmtId> entry;
     std::vector<Expression> expressions;
     std::vector<Place> places;
     std::vector<Statement> statements;
     std::vector<Block> blocks;
+    std::vector<TopLevelItem> top_level_items;
 };
 
 static_assert(jh::pod::pod_like<IntrinsicCall>);

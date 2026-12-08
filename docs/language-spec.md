@@ -5,9 +5,8 @@ and resource-constrained computational environments. It defines target-independe
 structured I/O, and compile-time computation. [Language design](language-design.md) explains these choices; this
 document defines syntax and observable behavior.
 
-SUBLEQ is the implemented compilation target, and [subleq-vm](machine-abi.md) executes its Program Image.
-The [compiler architecture](architecture.md) describes the implementation. [Breakout](breakout.md) is an end-to-end
-application, not the definition of FacIO's scope.
+SUBLEQ is the implemented compilation target, and [subleq-vm](../machine-spec/README.md) executes its Program Image.
+The [compiler architecture](architecture.md) describes the implementation.
 
 ## 1. Language scope
 
@@ -16,47 +15,62 @@ provides Int32 and boolean scalars, named aggregates, fixed-size arrays, structu
 procedures, compile-time functions, and typed external input and output. A target implementation must preserve these
 source semantics.
 
-Dynamic allocation, pointer access, recursive calls, and character or string types are outside the language model by
-design. Data-dependent loops and external waits remain possible, so execution time is not statically bounded. The
-current grammar has no floating-point or `for` form; their absence is a current language rule and is not by itself a
-permanent design declaration.
+Dynamic allocation, pointer access, recursive calls, character or string types, and operating-system calls are outside
+the source language. Host interaction uses the declared input/output roots and control operations. Data-dependent loops
+and external waits remain possible, so execution time is not statically bounded. The current grammar has no
+floating-point or `for` form.
 
 ## 2. Lexical rules
 
 - Source is UTF-8. Keywords, identifiers and operators use ASCII and are case-sensitive. ASCII spaces, tabs, carriage
   returns and newlines separate tokens. `//` starts a line comment; strings and block comments are unsupported.
-- An identifier matches `[A-Za-z_][A-Za-z0-9_]*`. Reserved words cannot be identifiers. A decimal integer token matches
+- An identifier matches `[A-Za-z_][A-Za-z0-9_]*`. The scanner first matches the complete identifier spelling, then
+  looks it up in the reserved-word table. A reserved word cannot be a user-declared name in any scope, including a
+  struct field, parameter, template value formal, local variable, type or callable. Its spelling cannot be shadowed.
+  A longer spelling such as `into_value` remains an ordinary identifier. A decimal integer token matches
   `0|[1-9][0-9]*`; there is no octal, hexadecimal or digit separator. A minus sign is always a separate unary operator.
 - Scanning uses longest match. `<=`, `>=`, `==`, `!=`, `&&`, `||`, `+=` and `-=` are single tokens. A lone `&` or `|` is
   a lexical error.
 - The reserved words are `int`, `bool`, `const`, `input`, `output`, `struct`, `procedure`, `consteval`, `function`,
+  `into`, `template`, `requires`,
   `if`, `else`, `while`, `return`, `break`, `continue`, `unpack`, `true`, `false`, `present`, `yield`, `halt`,
-  `wait_input` and `trap`. Newlines do not terminate statements; required semicolons are explicit.
+  `wait_input` and `trap`. The five intrinsic call names are reserved even in a declaration that does not call them.
+  Newlines do not terminate statements; required semicolons are explicit.
 
 ## 3. Grammar
 
 In this EBNF, `{ X }` repeats zero or more times, `[ X ]` is optional, `|` selects an alternative, quoted text is a
-literal token, and `IDENT` and `DECIMAL` are lexer tokens. Section 9 extends the initial `program`, `constant_decl` and
-expression productions for Consteval.
+literal token, and `IDENT` and `DECIMAL` are lexer tokens. The productions below describe the current single-file
+language.
 
 ```ebnf
-program          = { global_item }, { procedure_def }, { statement }, EOF ;
+program          = { top_level_decl }, { statement }, EOF ;
+top_level_decl   = global_item | procedure_def | template_def ;
 
-global_item      = constant_decl | struct_def | variable_decl | host_decl ;
+global_item      = constant_decl | struct_def | variable_decl | host_decl
+                 | consteval_function ;
 struct_def       = 'struct', IDENT, '{', field_decl, { field_decl }, '}', ';' ;
 field_decl       = type, IDENT, [ array_extent ], ';' ;
 host_decl        = 'input', type, IDENT, [ array_extent ], ';'
                  | 'output', type, IDENT,
                    [ array_extent ], [ initializer ], ';' ;
 variable_decl    = type, IDENT, [ array_extent ], [ initializer ], ';' ;
-constant_decl    = 'const', type, IDENT, '=', expression, ';' ;
-type             = 'int' | 'bool' | IDENT ;
+constant_decl    = 'const', type, IDENT, [ array_extent ], '=', expression, ';' ;
+type             = 'int' | 'bool' | IDENT | template_id ;
 array_extent     = '[', expression, ']' ;
 initializer      = '=', expression ;
 
 procedure_def    = 'procedure', IDENT, '(', [ parameters ], ')', block ;
+consteval_function = 'consteval', 'function', type, [ array_extent ], IDENT,
+                   '(', [ parameters ], ')', block ;
+template_def     = 'template', '<', value_parameter, { ',', value_parameter }, '>',
+                   [ 'requires', expression ],
+                   ( struct_def | procedure_def | consteval_function ) ;
+value_parameter  = type, IDENT, [ array_extent ] ;
+template_id      = IDENT, '<', template_argument, { ',', template_argument }, '>' ;
+template_argument = expression ;
 parameters       = parameter, { ',', parameter } ;
-parameter        = type, IDENT ;
+parameter        = [ 'into' ], type, IDENT, [ array_extent ] ;
 block            = '{', { local_decl }, { statement }, '}' ;
 local_decl       = variable_decl | constant_decl ;
 
@@ -68,6 +82,7 @@ statement        = assignment, ';'
                  | if_stmt
                  | while_stmt
                  | 'return', ';'
+                 | 'return', expression, ';'
                  | 'break', ';'
                  | 'continue', ';'
                  | block ;
@@ -79,7 +94,7 @@ unpack_stmt      = 'unpack', '{', field_binding,
                    { ',', field_binding }, '}', '=', expression ;
 field_binding    = IDENT, ':', lvalue ;
 lvalue           = IDENT, { '.', IDENT | '[', expression, ']' } ;
-procedure_call   = IDENT, '(', [ arguments ], ')' ;
+procedure_call   = ( IDENT | template_id ), '(', [ arguments ], ')' ;
 arguments        = expression, { ',', expression } ;
 intrinsic_call   = ( 'present' | 'yield' | 'halt'
                    | 'wait_input' | 'trap' ), '(', ')' ;
@@ -96,20 +111,33 @@ additive         = multiplicative, { ( '+' | '-' ), multiplicative } ;
 multiplicative   = unary, { ( '*' | '/' | '%' ), unary } ;
 unary            = ( '!' | '-' ), unary | postfix ;
 postfix          = primary, { '.', IDENT | '[', expression, ']' } ;
-primary          = DECIMAL | 'true' | 'false' | IDENT
-                 | record_literal | array_value | '(', expression, ')' ;
-record_literal   = IDENT, '{', field_initializer,
+primary          = DECIMAL | 'true' | 'false' | IDENT | call_expression
+                 | record_literal | array_value | brace_initializer
+                 | '(', expression, ')' ;
+call_expression  = ( IDENT | template_id ), '(', [ arguments ], ')' ;
+brace_initializer = '{', '}' | '{', expression, { ',', expression }, '}'
+                 | '{', field_initializer, { ',', field_initializer }, '}' ;
+record_literal   = ( IDENT | template_id ), '{', field_initializer,
                    { ',', field_initializer }, '}' ;
 field_initializer = IDENT, ':', expression ;
 array_value      = '[', expression, { ',', expression }, ']'
                  | '[', expression, ';', expression, ']' ;
 ```
 
-Global items occur before runtime procedures, and entry statements follow procedures. Named struct declarations in one
-program are prebound for field type references, so a field may name a later struct; other type uses require a completed
-declaration at their source point. Procedures may refer to a later procedure. Procedure, `if` and `while` bodies require
-braces. `else if` means `else` followed by a complete `if_stmt`, so there is no dangling `else`. Local declarations
-precede statements in their block. Top-level statements execute in source order.
+Top-level declarations of every kind may appear in any order before the entry statements. The compiler registers all
+top-level names, types and callable signatures before resolving bodies and executable statements; references to later
+declarations are valid. Dependency cycles remain errors. Procedure, `if` and `while` bodies require braces. `else if`
+means `else` followed by a complete `if_stmt`, so there is no dangling `else`. In every Block, local declarations
+precede statements. A local becomes visible at its declaration and remains visible through the end of its Block.
+Initializers run in declaration order before the Block's statement region. Entry statements execute in source order.
+The grammar admits `host_decl` among top-level declarations, while Semantic AST enforces at most one `input` and one
+`output` declaration in a program.
+
+At the outermost level of each template argument list, binary `<` and `>` comparisons require parentheses around the
+comparison: `Flag<(1 < 3)>` is valid, while `Flag<1 < 3>` and `Flag<(1) < (3)>` are syntax errors. Parentheses are
+optional for `<=`, `>=`, `==` and `!=`. Comparisons inside a function call's parentheses use the ordinary expression
+grammar. The rule applies again inside each nested template argument list. A missing pair of parentheses is a parser
+error, never `template_ambiguity`.
 
 ## 4. Expressions and types
 
@@ -138,35 +166,31 @@ including traps from array reads and division.
 
 ### 4.1 Constant qualification
 
-A `const`, array extent or other required-constant position must be determined from literals and previously visible
-constants, except for the Consteval extension in Section 9. Analysis distinguishes `Known(value)`, `NotConstant` and
-`WouldTrap(error)`; the latter two fail in a required-constant context. An unreachable runtime branch must not execute a
-latent trap during constant analysis.
-
-The parser preserves raw operand order. The bound Semantic AST classifies multiplication as `BothConstant`,
-`LeftConstant`, `RightConstant` or `Dynamic`, retaining the known value and side for `x*4`, `4*x`, `x*(2+2)` and
-`x*STEP`. Addition, subtraction, division and remainder retain operand constant attributes too. A mutable variable
-becomes known only after IR analysis proves its **specific value**, accounting for loops, calls and field or array
-writes. One assignment site or an apparently invariant spelling is insufficient. Inferred constants do not become source
-`const` declarations. No classification may discard bounds checks, division traps, short-circuit behavior or host
-events.
+A `const`, array extent or other required-constant position uses eligible source values and compile-time functions as
+defined in Sections 8 and 10. An executed trap is a compile error. A value inferred by optimization does not turn a
+mutable variable into a source `const` or make it eligible for a template argument. Constant analysis preserves bounds
+checks, division faults, short-circuit behavior and host events.
 
 ## 5. Declarations, arrays and scope
 
-- A `const` is initialized and has `int` or `bool` type in the initial grammar. An extent is a positive compile-time
+- A `const` is initialized and may have any fully materializable type. An extent is a positive compile-time
   `int`; zero-length arrays are invalid.
-- A global initializer uses earlier constants and compile-time evaluable record or array constructors. Uninitialized
-  variables and array elements begin at zero/false. A local initializer may use runtime expressions; arrays can be
-  initialized by whole value.
-- `input` and `output` may be global scalars, fixed arrays or named structs whose recursively expanded host-visible
-  leaves are all `int`. Input is written by the host and read by the program; it has no source initializer and starts at
-  zero. Output is written by the program and read by the host. Ordinary globals are not exported. Host-visible names are
-  unique.
+- A global initializer may use any acyclic top-level constant and compile-time evaluable record or array constructor,
+  regardless of declaration order. A local initializer may use runtime expressions; arrays can be initialized by whole
+  value. Ordinary declarations without an initializer begin at their type's default value: `int` is zero, `bool` is
+  false, record fields are initialized recursively, and every fixed-array element receives its element type's default.
+  Local initializers run in declaration order, so an earlier default-initialized local may be read by a later initializer.
+  A later local is not visible to an earlier initializer.
+- Top-level constants are resolved by dependency rather than source order. A direct or longer constant dependency cycle
+  reports `cyclic_compile_time_dependency` with a closed sequence of source-located edges; a shared acyclic dependency is valid.
+- `input` and `output` each declare at most one complete scalar or aggregate root. Input is read-only and has no source
+  initializer; output is writable and may be initialized. A second root of either direction fails at its declaration.
+  Section 7 defines their publication behavior.
 - An array index must be `int`. An index outside `0 ≤ index < length` traps before any target write. Arrays may occur in
   structs and copy by whole value.
 - An array value is `[e1, e2, ...]` or `[value; count]`; `[]` is invalid. List elements evaluate in source order, have
   one type and form `T[n]`. Repetition requires a positive compile-time count, evaluates `value` once and copies it to
-  all elements. Assignment requires equal element type and length. Arrays are not procedure parameters.
+  all elements. Assignment and parameter binding require equal element type and length.
 - Each block creates a lexical scope. A local becomes visible after its declaration. Duplicate names in one scope fail;
   an inner block may shadow an outer local. Procedure and host-visible global names cannot be shadowed.
 
@@ -176,13 +200,23 @@ A `struct` has at least one named field. A field may hold `int`, `bool`, a named
 arrays thereof. Struct equivalence is nominal: identical field lists under different names still differ. The by-value
 dependency graph must be acyclic, including edges through fixed arrays. Direct self-containment and any longer path back
 to the starting type are compile errors, even when no value is instantiated. All field types are bound and checked
-before recursive layout expansion. A struct literal supplies every field exactly once; field expressions evaluate in *
-*written order**, and missing, repeated or mistyped fields fail compilation.
+before recursive layout expansion. A struct literal supplies every field exactly once; field expressions evaluate in
+**written order**, and missing, repeated or mistyped fields fail compilation.
 
-Reading a struct creates an independent value. Same-type assignment, initialization and by-value parameter passing copy
-all fields, including arrays, without mutable aliasing. An uninitialized struct recursively starts with zeros and false
-values. `.field` uses the declared type; an absent field is a compile error. Mixed paths such as `bricks[i].bounds`
+Reading a struct creates an independent value. Same-type assignment, initialization and by-value parameter passing
+preserve every field value, including arrays, without mutable aliasing. A backend may elide a physical copy only when
+the same value behavior remains observable. `.field` uses the declared type; an absent field is a compile
+error. Mixed paths such as `bricks[i].bounds`
 evaluate and check each step from left to right.
+
+Every ordinary declaration without an initializer has a complete recursive zero value. Explicit `{}` is a Zero
+Initializer for the whole context-typed object, including primitive, struct and fixed array objects; it does not mean
+an incomplete aggregate. Primitive `{value}` contains exactly one expression of the same type. A nonempty struct
+initializer names every field exactly once, including nested fields; unknown, repeated or missing members are errors.
+Nonempty arrays retain `[a, b, ...]` and `[value; count]`, where the count is a compile-time integer equal to the
+declared length and the value is evaluated once before copying. `[{x: 12, y: 20}; 3]` and `[{}; 3]` initialize struct
+arrays; nonempty array braces such as `{1, 2}` are invalid. Primitive `{1, 2}` and `{{1}}` are syntax errors. The
+language core materializes complete typed values before any target backend sees them.
 
 `unpack { field: target, ... } = expression;` accepts a struct RHS and may select a subset of unique fields. Every
 target must be declared and writable. Parallel assignment `(l1,l2,...)=(r1,r2,...);` has at least two targets and the
@@ -202,24 +236,12 @@ fields of a base literal that might trap.
 `+=` and `-=` are distinct syntax nodes and locate a field/index target once. Failed target location or RHS evaluation
 leaves it unchanged.
 
-### 5.2 Nominal matrix types
-
-`Matrix2` and `FibPower` are distinct named structs. Assigning one directly to the other or passing one to a parameter
-of the other type is a type error. Public struct literals remain legal, including a `FibPower` literal with arbitrary
-field values; FacIO does not yet define closed constructors for user types.
-
-The separately delivered Fibonacci program must establish its own stronger invariant: each `FibPower` used in an
-operation comes from the identity `I=(1,0,1)`, `Q=(1,1,0)`, specialized multiplication, specialized squaring, or a
-whole-value copy of an established value. The triple order is `(next,current,previous)`; arithmetic is modulo 2^128.
-Before first use, default-initialized objects, array elements, result slots, and field writes must have received a
-complete valid value. An acyclic type graph alone cannot prove this invariant: a public literal for `2I` is well-typed
-but is not a power of `Q`.
-
 ## 6. Calls and control flow
 
-A runtime `procedure` has no result and can be called only as a statement. Parameters are `int`, `bool` or named structs
-by value; arguments evaluate left to right and must match count and type. Struct parameters have no mutable alias to the
-caller. Parameters and the procedure's outermost local declarations share one scope. Procedures may read and write
+A runtime `procedure` has no result and can be called only as a statement. Ordinary parameters are passed by value;
+`into` parameters are write-only caller-bound destinations. Arguments evaluate left to right and must match count and
+concrete type. A by-value aggregate has no mutable alias to the caller. Parameters and the procedure's outermost local
+declarations share one scope. Procedures may read and write
 visible globals, and a call may target a later declaration. The call graph over all runtime procedures and compile-time
 functions must be acyclic. Every bound call in every well-formed branch counts, including a constant-false branch and an
 unused callable. A terminating base case does not permit recursion; a loop may repeatedly call an acyclic helper.
@@ -228,112 +250,126 @@ A `while` condition is reevaluated before each iteration; `if` executes only its
 runtime procedure and is invalid at top level. `break;` and `continue;` apply only inside the nearest loop. Entering a
 block reexecutes its local declarations; resuming a suspended block does not reenter or reinitialize it.
 
-`present()` publishes current readable outputs and suspends. `yield()` suspends without publishing. `wait_input()` waits
-for a newer complete host input. `halt()` terminates normally; `trap()` terminates abnormally. Empty files,
+`present()` publishes the current complete output root and suspends. `yield()` suspends without publishing. `wait_input()`
+waits for a newer complete host input. `halt()` terminates normally; `trap()` terminates abnormally. Empty files,
 comments-only files and declaration-only programs are valid. Falling off the top-level entry ends normally as an
-implicit HALT; falling off a procedure body returns to its caller. The parser retains a truly empty source entry and
-does not invent an AST statement.
+implicit HALT; falling off a procedure body returns to its caller.
 
-The `procedure-boundaries` composed tiny-test compiles a two-level call chain and repeated leaf call sites to real
-SUBLEQ. Two leaf `present` suspensions resume at different continuations; caller locals survive nested calls, while
-by-value parameters and leaf locals reinitialize. Six publications have values `0,20,41,41,64,88`, and Reset replays
-them before HALT. Source-labelled checks now report real paths for every cyclic component before Mid IR, including
-unused callables and constant-false branches. Public compiler and independent High IR tests cover the boundary.
+The top-level entry belongs to the hosted state machine, not an operating-system process. FacIO has no clock and does not
+schedule its own execution. A host advances it through bounded requests; an infinite loop may need an unbounded number
+of such requests, while each request returns control at its budget boundary or a control event.
 
 ## 7. Structured I/O and publication
 
-`input` and `output` declarations expose typed host-visible state. Their scalar leaves are Int32 in the current
-language. A program reads input and writes output; ordinary globals remain internal. `present()` publishes the complete
-current output state at one observable suspension point. `yield()` suspends without publication, and `wait_input()`
-waits for a newer complete input. Resumption does not restart the current block or repeat a completed statement.
+The optional `input` root is one complete typed value supplied to the program at an input boundary. The optional
+`output` root is one complete typed value visible to the host at publication. Both may contain Int32 and boolean leaves
+in named structs and fixed arrays. The program may update output fields or elements independently; every `present()`
+publishes the entire current output root, including fields unchanged since the previous publication. `yield()` suspends
+without publication, and `wait_input()` waits for a newer complete input value. Host-side partial transport updates
+must be merged into a complete input value before the program observes them. Resumption does not restart the current
+block or repeat a completed statement.
 
-The language requires whole-value aggregate behavior and a coherent publication event. Its target ABI chooses Cell
-layout, input-version transport, frame copying, and control encoding. For the implemented SUBLEQ target, those choices
-are specified in the [Program Image and VM contract](machine-abi.md). A different target must preserve the same
-source-visible values, evaluation order, traps, and publication sequence.
+For the same logical sequence of complete inputs and host resumes, conforming targets preserve FacIO's value results,
+evaluation order, language traps and publication order. Programs must be recompiled for each target and fit its resource
+limits. The language leaves transport, wall-clock scheduling and the external host API to each target; different host
+inputs can therefore produce different runs. Instruction addresses and cycle counts are target-specific. The SUBLEQ
+target's concrete choices are in the [Program Image and VM contract](../machine-spec/README.md).
 
-The [Breakout application](breakout.md) demonstrates these rules with one structured Frame and a direction input. Its
-data layout, collision geometry, brick selection, score, and win/loss rules belong to the application contract rather
-than the FacIO language definition.
-
-## 8. Accepted v1 choices
-
-Procedures accept by-value `int`, `bool` and named structs but have no return. Conditions accept Int32 zero/nonzero
-while assignment remains strictly typed. Entry fallthrough halts normally. Host-visible scalar, fixed array and named
-struct leaves are Int32; `present()` publishes a complete output record. The five source control intrinsics are
-`present()`, `yield()`, `halt()`, `wait_input()` and `trap()`; `print`, `breakpoint` and string output are outside this
-grammar.
-
-Bison generates the runtime grammar with shift/reduce and reduce/reduce conflicts treated as errors. Scanner, Parser and
-their composition have separate tiny-tests. Independent mathematics scripts validate only their stated arithmetic and
-geometry ranges; they do not substitute for compiler, VM or frontend tests.
-
-## 9. Compile-time Consteval extension
+## 8. Compile-time functions
 
 `consteval function` is a separate callable category executed only in the compiler. It declares a result type and may
 return `int`, `bool`, a named struct or a fixed array. A runtime `procedure` still has no result and can only be called
 as a statement. A call expression binds only to a `consteval function`; `IDENT(...);` as a statement remains a procedure
 call. Function-body `return expression;` and procedure-body `return;` are distinguished by their enclosing callable.
 
-```ebnf
-program               = { global_item | consteval_function },
-                        { procedure_def }, { statement }, EOF ;
-consteval_function    = 'consteval', 'function', type,
-                        [ array_extent ], IDENT, '(',
-                        [ consteval_parameters ], ')', block ;
-consteval_parameters  = consteval_parameter,
-                        { ',', consteval_parameter } ;
-consteval_parameter   = type, IDENT, [ array_extent ] ;
-constant_decl         = 'const', type, IDENT,
-                        [ array_extent ], '=', expression, ';' ;
-call_expression       = IDENT, '(', [ arguments ], ')' ;
-consteval_return      = 'return', expression, ';' ;
-```
-
 The call expression is a primary expression under the precedence above. Array extents must be positive compile-time
 Int32 values. The function return type and receiving constant must match element type and length. A function can use
-previously declared constants and types. Compile-time calls require known constant arguments; local variables, arrays
+top-level constants and types regardless of declaration order. A template value argument requires eligible declared
+sources as defined in Section 10; compile-time function bodies may use their own local values. Local variables, arrays
 and structs retain ordinary whole-value semantics. `if`, `while`, local assignment, array element writes and
 nonrecursive Consteval calls are supported. No `for` or dynamic allocation is added.
 
-Runtime procedures and Consteval functions share AST → High IR → Mid IR semantics. Complex compile-time execution
-happens after Mid IR optimization and verification and before the selected TargetBackend Port, as required by
-the [pipeline contract](architecture.md#consteval-pipeline-contract). The parser builds AST and never runs a function.
-Semantic Analysis may evaluate simple constants required to construct types; a complex Mid IR result does not
-retroactively determine an unfinished type. The evaluator has its own temporary values and implements Int32 wrap,
-truncating division, short-circuit logic, bool and aggregate value semantics.
+Compile-time execution follows the same Int32, short-circuit and aggregate value rules as runtime execution. Type
+construction still requires simple constants known during Semantic Analysis; a complex compile-time result cannot
+retroactively determine an unfinished type. The [pipeline contract](architecture.md#consteval-pipeline-contract)
+defines when evaluation and materialization occur.
 
 Division by zero, array bounds, missing return, type mismatch, host Input/Output reads or writes, mutable globals, host
 events, recursive calls, Fuel exhaustion, temporary Cell or aggregate-size exhaustion are **source-located compile
-errors**. They produce neither a runtime trap nor a partial target artifact. Every evaluation has finite IR steps,
-temporary Cells, aggregate size and call depth. Equal source and constant arguments must yield equal values. Function
-bodies, loops, temporaries and their computation are absent from the runtime target artifact; only the final constant
-aggregate is materialized as static data. The current SUBLEQ target restores that data on Reset.
+errors** and produce no partial target artifact. Every evaluation has finite step, temporary Cell, aggregate-size and
+call-depth limits. Equal source and constant arguments yield equal values. Only the final constant value enters the
+runtime artifact. The [Consteval acceptance matrix](../tests/consteval-acceptance.md) links the executable tests.
 
-The fixed-radius lookup table has this form:
+## 9. Output destinations
 
-```facio
-const int SCALE = 256;
-const int RADIUS = 6 * SCALE;
+A runtime procedure may mix ordinary by-value parameters with zero or more `into T name` parameters. `into` is a
+parameter-mode keyword, not a type or user name. A compile-time function cannot declare or use an output parameter.
+A runtime procedure returns no value; `return;` exits to the caller even from a nested loop. A value-bearing runtime
+return and a top-level return are errors.
 
-consteval function int[RADIUS] generate_sqrt_table() {
-    int table[RADIUS];
-    int d = 0;
-    while (d < RADIUS) {
-        table[d] = integer_sqrt(RADIUS * RADIUS - d * d - 1);
-        d += 1;
-    }
-    return table;
-}
+At a call, process actuals once from left to right. Snapshot each ordinary input at its position. An output actual must
+be an existing writable place of the exact concrete type, including nominal record and array shape. Bind its root,
+then evaluate and check each field or index projection in source order. Each dynamic index is evaluated once and
+immediately bounds-checked. Freeze the bound root and selectors for the invocation, including across `present()` and
+`yield()`; later changes to a selector variable do not redirect the output. Binding does not read the destination's
+old value. An ordinary input may overlap an output and retains its earlier value snapshot.
 
-const int sqrt_table[RADIUS] = generate_sqrt_table();
-```
+After all actuals succeed, check output locations pairwise. Statically provable overlap is a compile error. A dynamic
+overlap traps with `target_overlap` before the first callee operation. A later value fault precedes a group-overlap
+fault between earlier outputs; an earlier output index fault precedes a later value fault. Whole objects overlap their
+subobjects, while distinct fields or array elements are disjoint. Binding and return do not publish frames.
 
-`integer_sqrt` is a user-defined restricted compile-time function, not a built-in operator. Its argument already uses
-squared fixed-point units and must not be multiplied by `SCALE` again. For `0≤d<1536`,
-`sqrt_table[d]=isqrt(1536²-d²-1)`; entry `d=1280` is **849**. [
-`consteval_sqrt_table.facio`](../examples/grammar/consteval_sqrt_table.facio) implements
-it. [Native BDD](../tests/bdd/consteval/sqrt_table.feature) compiles the source to JSON, runs the VM, checks all 1,536
-emitted values against an independent Int64 reference plus seven fixed feature entries, and checks Reset; WASM executes
-the same static image without running the generator. Individual CE clauses and test entry points are
-in [Consteval acceptance](consteval-acceptance.md).
+An output formal may occur only as the complete left side of `name = expression;`. It cannot be read, projected,
+indexed, compound-assigned, parallel-assigned, unpacked or forwarded to another call. A successful assignment commits
+at its source statement. Earlier writes remain committed across publication, suspension, a later trap or halt; a call
+is not a multi-output transaction.
+
+For each output formal, the compiler checks all reachable control-flow paths before optimization. At least one direct
+write site must be reachable; no reachable prefix may complete two writes; every normal return or fallthrough must
+have completed exactly one. The count domain is `{0,1,2+}`, joined across branches and iterated to a fixed point over
+loops. `break`, `continue`, early return and suspension continuation are included. Trap and halt have no normal-return
+edge, and divergence is not treated as a return. An unused procedure or template candidate receives the same proof.
+Missing or repeated writes report a source location.
+
+## 10. Value templates and constrained families
+
+Value templates apply to named structs, runtime procedures and compile-time functions. Every use supplies all value
+arguments explicitly; there are no type parameters, default arguments, deduction, specialization or overloads. A
+value formal may have any finite fully materializable type: `int`, `bool`, fixed array or named struct. Earlier formals
+may determine later types or array bounds. A bound outer value formal can supply an inner template argument. The formal
+is a declaration until a concrete instance is requested; its value is evaluated for that instance, not at definition
+registration.
+
+Template argument qualification is based on declared sources, separately from whether optimization later knows a
+value. Literals, explicit `const` objects, outer value formals and pure expressions or compile-time calls built only
+from eligible sources qualify. Mutable globals, runtime inputs, host places and runtime callables do not qualify, even
+if a particular execution or constant-propagation pass would give them a fixed value. Name and type errors in a
+short-circuited branch are still checked, but an unselected value-only dependency is not executed.
+
+Global declaration names are unique across kinds, and FacIO has no function overloading. The sole same-name exception
+is multiple candidates in one template family with the same declaration kind, ordered value-formal types and, for
+callables, identical ordinary parameter modes and types and return type where applicable. Formal names may differ.
+Changing parameter count, type, order or array extent, mixing a template and ordinary declaration, mixing declaration
+kinds, or repeating an identical constraint returns `template_signature_mismatch` at the declarations before any
+instance is requested. `template<int x> struct A` and `template<int x[30]> struct A` cannot coexist.
+
+For a requested instance, evaluate typed arguments once and every candidate constraint independently with the existing
+Mid IR compile-time evaluator. An absent `requires` is true. A present one must have type `bool`; left-to-right
+short-circuit evaluation applies. An executed trap or exhausted resource is an error, not a false candidate. Zero true
+candidates gives `template_no_match`, one selects that candidate, and multiple give `template_ambiguity` with every
+satisfied candidate origin. There is no priority by declaration order, predicate length or implication. Independent
+definition errors in unused candidates still fail; candidate-specific fields and signatures are checked after
+selection. A selected instance is identified by definition ID and ordered typed argument values, so equal values
+from different source spellings reuse the same instance. Aggregate keys include nominal type, shape and ordered Cells.
+
+By-value type and callable dependency graphs are acyclic, including unused definitions and changing-key recursion.
+Finite nested instances and shared acyclic dependencies remain legal. Compile-time prerequisites for constants,
+constraints, calls and layouts also reject active mixed cycles with a closed source-edge path under
+`cyclic_compile_time_dependency`. `CompileOptions::max_template_instances` counts distinct concrete record, procedure
+and compile-time function instances and defaults to 4,096. `max_into_expansions` counts static output-call sites and
+defaults to 10,000. The compiler also bounds compile-time steps, temporary Cells, aggregate Cells and call depth;
+these limits do not change target VM memory. The prerequisite path has the separate CMake-configurable
+`FACIO_MAX_PREREQUISITE_DEPTH` bound described in the [build guide](../BUILD.md).
+
+The [architecture](architecture.md#output-normalization-and-check_places) defines how the language core resolves these
+constructs before the target backend receives Mid IR.

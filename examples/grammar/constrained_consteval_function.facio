@@ -1,0 +1,29 @@
+template<int N>
+consteval function bool positive() {
+    return N > 0;
+}
+
+template<int N>
+consteval function bool negative() {
+    return N < 0;
+}
+
+template<int N>
+requires (positive<N>())
+consteval function int choose(int value) {
+    return value + N;
+}
+
+template<int N>
+requires (negative<N>())
+consteval function int choose(int value) {
+    return value - N;
+}
+
+const int first = choose<3>(4);
+const int second = choose<-2>(4);
+struct Result { int first_value; int second_value; };
+output Result result;
+result.first_value = first;
+result.second_value = second;
+present();

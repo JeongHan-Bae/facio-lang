@@ -20,7 +20,7 @@ test('all fixed Fibonacci feature vectors run without a browser', async () => {
     assert.equal(loadImage(vm, image), 0, `n=${n}`);
     assert.equal(submitInputs(vm, image, { n: [n] }), 0, `n=${n}`);
     assert.equal(runEvent(vm), 4, `n=${n}`);
-    assert.deepEqual(frame(vm, image).map((output) => output.values[0]), expected, `n=${n}`);
+    assert.deepEqual(frame(vm, image), [{ name: 'result', values: expected }], `n=${n}`);
     assert.equal(runEvent(vm), 8, `n=${n}`);
   }
 });

@@ -1,15 +1,21 @@
 # Matrix2 and Fibonacci acceptance
 
-The current executable examples are [`u128.facio`](../examples/matrix/u128.facio), [
-`matrix2.facio`](../examples/matrix/matrix2.facio), and [`fib_power.facio`](../examples/matrix/fib_power.facio). All
+The current executable examples are [`u128.facio`](u128.facio), [
+`matrix2.facio`](matrix2.facio), and [`fib_power.facio`](fib_power.facio). All
 compile with `facioc` to versioned JSON Program Images and run on Native `subleq-vm`. The FibPower source passes full
 custom U128 seed, single-instruction budget, and independent iterative-oracle checks on
-Native. [Node machine tests](../tests/wasm-node/cross-runtime.test.mjs) compare the same compiled Matrix2 and FibPower
+Native. [Node machine tests](../../tests/wasm-node/cross-runtime.test.mjs) compare the same compiled Matrix2 and FibPower
 images with the WASM Runner directly, without a page.
+
+Each example exposes at most one `request` Input root and one `response` Output root. The named fields flatten in
+declaration order inside each root; the JSON `exports` object itself has no member-order semantics. U128 arithmetic
+uses a request containing the operation and two four-word operands. Matrix2 uses a request containing two matrices and
+an alias mode, then publishes one complete matrix response. FibPower uses one request for exponents and optional seed
+words, then publishes one response containing the Fibonacci value and the two-field power.
 
 Four signed Int32 words represent a value modulo \(2^{128}\), least significant word first. Addition and subtraction
 propagate across all four words. Multiplication uses 128 bit-serial rounds, discards high bits and snapshots its
-by-value operands. The [U128 Gherkin feature](../tests/bdd/matrix/u128.feature) checks fixed carry, borrow, sign-bit and
+by-value operands. The [U128 Gherkin feature](../../tests/bdd/matrix/u128.feature) checks fixed carry, borrow, sign-bit and
 truncation results; its independent Python BigInt sidecar checks 39 directed and fixed-seed cases on the
 compiler-produced image.
 
@@ -17,12 +23,12 @@ compiler-produced image.
 \(xy\) with exactly eight calls to `mul_u128` and four calls to `add_u128`. Each product is copied immediately from the
 shared result slot. The four output fields are staged in local U128 values before one whole `matrix_result` assignment.
 The two matrix parameters are passed by value; `alias_mode` explicitly exercises a result target holding the left or
-right input before the call. The [Matrix2 feature](../tests/bdd/matrix/matrix2.feature) checks zero, identity, diagonal,
+right input before the call. The [Matrix2 feature](../../tests/bdd/matrix/matrix2.feature) checks zero, identity, diagonal,
 nonsymmetric \(AB\) and \(BA\), left/right aliasing and in-place square. For \(A=\begin{pmatrix}1&2\\2&3\end{pmatrix}\),
 \(B=\begin{pmatrix}4&5\\5&6\end{pmatrix}\), the ordered product has off-diagonal fields 17 and 23, whereas \(BA\) has 23
 and 17.
 
-The separate [Matrix2 Python BigInt oracle](../tests/bdd/matrix/matrix2_bigint_oracle.py) evaluates 12 directed and
+The separate [Matrix2 Python BigInt oracle](../../tests/bdd/matrix/matrix2_bigint_oracle.py) evaluates 12 directed and
 fixed-seed matrices, including high-word overflow and all alias modes. It edits only temporary copies of the
 compiler-generated JSON Program Image, invokes the actual Native VM, and compares all 16 published signed words with a
 Python-integer matrix product modulo \(2^{128}\). The Gherkin feature remains the source of fixed reviewed expectations;
@@ -32,7 +38,7 @@ no second expected-value JSON is stored.
 \(\begin{pmatrix}b+c&b\\b&c\end{pmatrix}\), where `next = current + previous` is a temporary when needed. The delivered
 program constructs it only from \(I=(0,1)\), \(Q=(1,0)\), whole-value copies, specialized products and specialized
 squares. Each result slot receives both fields before any read. The
-compiler's [nominal-type test](../tests/tdd/compiler_pipeline.cpp) rejects direct `Matrix2`/`FibPower` assignment and
+compiler's [nominal-type test](../../tests/tdd/compiler_pipeline.cpp) rejects direct `Matrix2`/`FibPower` assignment and
 by-value parameter mixing. Public FibPower literals remain permitted by the approved language design, so the
 construction invariant applies to this delivered program.
 
@@ -41,7 +47,7 @@ compute \(p=be\), \(q=cf\), \(s=(b+c)(e+f)\). The specialized product stores onl
 modulo \(2^{128}\): three U128 multiplications, three additions and one subtraction, counting the two input sums. If a
 consumer needs `next`, it computes `current + previous` locally. The independent `fib_square` computes \(p=b^2\),
 \(q=c^2\), \(s=(b+c)^2\), and stores only `(s-q, p+q)`; this takes three multiplications, two additions and one
-subtraction. The [FibPower feature](../tests/bdd/matrix/fib_power.feature) checks six legal products and squares against
+subtraction. The [FibPower feature](../../tests/bdd/matrix/fib_power.feature) checks six legal products and squares against
 fixed two-field results and all four fields of the separately compiled general Matrix2 product; the test derives the
 general matrix's upper-left field from the two stored values. It also supplies complete four-word operands for
 \(Q^{93}Q^{94}=Q^{187}\), comparing all 16 general Matrix2 Cells against the reconstructed specialized result. Its 18
@@ -51,8 +57,8 @@ U128 custom seeds, against both published fields and the final Fibonacci output.
 executes both a specialized square and a specialized product, then reproduces the large-budget frame, full memory, PC,
 machine step count and exact `present` → `halt` event sequence without partial publication.
 
-The host-visible `out[4]` publishes the Fibonacci value as four signed Int32 words, least significant first. The same
-frame publishes `power_words[8]` as two four-word values: `current` followed by `previous`. `next` is neither stored in
+The `response` root contains `out` as four signed Int32 words, least significant first, followed by `power` as two
+four-word values: `current` and `previous`. The frame publishes all twelve Cells together. `next` is neither stored in
 `FibPower` nor published; the consumer can obtain it by U128 addition of those two values.
 
-Scenario measurements and image sizes are recorded in the [example benchmark ledger](../examples/docs/benchmark.md).
+Scenario measurements and image sizes are recorded in the [example benchmark ledger](../docs/benchmark.md).

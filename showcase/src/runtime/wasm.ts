@@ -144,6 +144,16 @@ function uint32(value: unknown, label: string): number {
   return value;
 }
 
+const utf8 = new TextEncoder();
+
+function compareExportNames(left: string, right: string): number {
+  const a = utf8.encode(left);
+  const b = utf8.encode(right);
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1)
+    if (a[index] !== b[index]) return a[index] - b[index];
+  return a.length - b.length;
+}
+
 export function parseProgram(
   value: unknown, limits: MachineLimits = defaultMachineLimits,
 ): ProgramImage {
@@ -171,7 +181,8 @@ export function parseProgram(
   if (Object.keys(rawExports).length > limits.exportBindings)
     throw new Error('Export binding count exceeds resource limit');
   let totalExportCells = 0;
-  const exports = Object.entries(rawExports as Record<string, unknown>).map(([name, raw]) => {
+  const exports = Object.entries(rawExports as Record<string, unknown>)
+    .sort(([left], [right]) => compareExportNames(left, right)).map(([name, raw]) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error(`Invalid export ${name}`);
     }

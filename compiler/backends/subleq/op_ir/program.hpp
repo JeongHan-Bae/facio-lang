@@ -67,7 +67,7 @@ struct CopyValue { ValueId out; ValueId source; };
 struct LocateRoot { PlaceId out; SymbolId root; };
 struct LocateField { PlaceId out; PlaceId base; std::string field; };
 struct LocateIndex { PlaceId out; PlaceId base; ValueId index; };
-struct CheckDisjoint { std::vector<PlaceId> targets; };
+struct CheckDisjoint { std::vector<PlaceId> targets; bool check_only = false; };
 struct PrepareValue { ValueId out; ValueId source; };
 struct Commit { PlaceId target; ValueId prepared; };
 struct InitSymbol { SymbolId symbol; std::optional<ValueId> value; };

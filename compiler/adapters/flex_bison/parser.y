@@ -19,10 +19,11 @@
 %token <facio::compiler::domain::Token> IDENT DECIMAL
 %token KW_INT KW_BOOL KW_CONST KW_CONSTEVAL KW_FUNCTION KW_INPUT KW_OUTPUT KW_STRUCT KW_PROCEDURE
 %token KW_IF KW_ELSE KW_WHILE KW_RETURN KW_BREAK KW_CONTINUE KW_UNPACK
-%token KW_TRUE KW_FALSE KW_PRESENT KW_YIELD KW_HALT KW_WAIT_INPUT KW_TRAP
+%token KW_TRUE KW_FALSE KW_PRESENT KW_YIELD KW_HALT KW_WAIT_INPUT KW_TRAP KW_INTO KW_TEMPLATE KW_REQUIRES
 %token LPAREN RPAREN LBRACE RBRACE LBRACKET RBRACKET COMMA SEMICOLON COLON DOT
 %token ASSIGN PLUS_ASSIGN MINUS_ASSIGN PLUS MINUS STAR SLASH PERCENT NOT
 %token LESS LESS_EQUAL GREATER GREATER_EQUAL EQUAL NOT_EQUAL AND OR INVALID
+%token TEMPLATE_LESS
 
 %type <facio::compiler::adapters::TopItems> top_items
 %type <facio::compiler::adapters::TopItem> top_item
@@ -33,6 +34,8 @@
 %type <facio::compiler::domain::ast::VariableDecl> variable_decl host_decl
 %type <facio::compiler::domain::ast::ConstantDecl> constant_decl
 %type <facio::compiler::domain::ast::ConstevalFunction> consteval_function
+%type <facio::compiler::domain::ast::TemplateDecl> template_decl
+%type <facio::compiler::domain::ast::TemplatableDecl> templatable_decl
 %type <facio::compiler::domain::ast::TypeRef> type
 %type <facio::compiler::adapters::DeclTail> decl_tail
 %type <std::optional<facio::compiler::domain::ast::ExprId>> array_opt
@@ -40,6 +43,10 @@
 %type <facio::compiler::adapters::Parameters> parameters_opt parameters
 %type <facio::compiler::domain::ast::Parameter> parameter
 %type <facio::compiler::adapters::Parameters> consteval_parameters_opt consteval_parameters
+%type <facio::compiler::adapters::Parameters> template_formals
+%type <std::optional<facio::compiler::domain::ast::ExprId>> requires_opt
+%type <facio::compiler::adapters::TemplateArguments> template_arguments
+%type <bool> template_open
 %type <facio::compiler::domain::ast::Parameter> consteval_parameter
 %type <facio::compiler::domain::ast::BlockId> block
 %type <facio::compiler::adapters::BlockItems> block_items
@@ -59,6 +66,7 @@
 %type <facio::compiler::adapters::PlaceIds> parallel_places
 %type <facio::compiler::domain::ast::PlaceId> lvalue
 %type <facio::compiler::domain::ast::ExprId> expression logical_or logical_and
+%type <facio::compiler::domain::ast::ExprId> angle_or angle_and angle_equal angle_relation
 %type <facio::compiler::domain::ast::ExprId> equality relation additive multiplicative unary postfix primary record_literal
 %type <facio::compiler::adapters::FieldInitializers> field_initializers
 %type <facio::compiler::domain::ast::FieldInitializer> field_initializer
@@ -68,7 +76,8 @@ top_items: %empty { $$ = {}; }
     | top_items top_item { $1.push_back(std::move($2)); $$ = std::move($1); } ;
 top_item: global_item { $$ = facio::compiler::adapters::TopItem{std::in_place_index<0>, std::move($1)}; }
     | procedure_def { $$ = facio::compiler::adapters::TopItem{std::in_place_index<1>, std::move($1)}; }
-    | statement { $$ = facio::compiler::adapters::TopItem{std::in_place_index<2>, $1}; } ;
+    | statement { $$ = facio::compiler::adapters::TopItem{std::in_place_index<2>, $1}; }
+    | template_decl { $$ = facio::compiler::adapters::TopItem{std::in_place_index<3>, std::move($1)}; } ;
 global_item: variable_decl { $$ = std::move($1); }
     | constant_decl { $$ = std::move($1); }
     | struct_def { $$ = std::move($1); }
@@ -98,7 +107,11 @@ constant_decl: KW_CONST type IDENT array_opt ASSIGN expression SEMICOLON {
 } ;
 type: KW_INT { $$ = {"int", @1}; }
     | KW_BOOL { $$ = {"bool", @1}; }
-    | IDENT { $$ = {std::string($1.lexeme), @1}; } ;
+    | IDENT { $$ = {std::string($1.lexeme), @1}; }
+    | IDENT template_open template_arguments GREATER {
+        $$ = {std::string($1.lexeme), @$, std::move($3)};
+    } ;
+template_open: LESS { $$ = true; } | TEMPLATE_LESS { $$ = true; } ;
 array_opt: %empty { $$ = std::nullopt; }
     | LBRACKET expression RBRACKET { $$ = $2; } ;
 decl_tail: %empty { $$ = {}; }
@@ -113,6 +126,19 @@ consteval_function: KW_CONSTEVAL KW_FUNCTION type array_opt IDENT LPAREN
                     consteval_parameters_opt RPAREN block {
     $$ = {std::move($3), $4, std::string($5.lexeme), std::move($7), $9, @$};
 } ;
+template_decl: KW_TEMPLATE LESS template_formals GREATER requires_opt templatable_decl {
+    $$ = {std::move($3), $5, std::move($6), @$, {@1.begin, @4.end},
+          $5 ? std::optional<facio::compiler::domain::SourceSpan>{@5} : std::nullopt};
+} ;
+templatable_decl: struct_def { $$ = std::move($1); }
+    | procedure_def { $$ = std::move($1); }
+    | consteval_function { $$ = std::move($1); } ;
+template_formals: consteval_parameter { $$ = {$1}; }
+    | template_formals COMMA consteval_parameter {
+        $1.push_back(std::move($3)); $$ = std::move($1);
+    } ;
+requires_opt: %empty { $$ = std::nullopt; }
+    | KW_REQUIRES expression { $$ = $2; } ;
 consteval_parameters_opt: %empty { $$ = {}; }
     | consteval_parameters { $$ = std::move($1); } ;
 consteval_parameters: consteval_parameter { $$ = {$1}; }
@@ -125,7 +151,13 @@ consteval_parameter: type IDENT array_opt {
 parameters_opt: %empty { $$ = {}; } | parameters { $$ = std::move($1); } ;
 parameters: parameter { $$ = {$1}; }
     | parameters COMMA parameter { $1.push_back(std::move($3)); $$ = std::move($1); } ;
-parameter: type IDENT { $$ = {std::move($1), std::string($2.lexeme), @$}; } ;
+parameter: type IDENT array_opt {
+        $$ = {std::move($1), std::string($2.lexeme), @$, $3};
+    }
+    | KW_INTO type IDENT array_opt {
+        $$ = {std::move($2), std::string($3.lexeme), @$, $4,
+              facio::compiler::domain::ast::ParameterMode::into};
+    } ;
 block: LBRACE block_items RBRACE {
     auto parsed = context.finish_block(std::move($2), @$);
     if (!parsed) YYERROR;
@@ -177,10 +209,18 @@ lvalue: IDENT { $$ = context.add_place({std::string($1.lexeme), {}, @$}); }
         context.program.places[$1].steps.push_back(facio::compiler::domain::ast::IndexStep{$3, @$});
         context.program.places[$1].source = @$; $$ = $1;
     } ;
-procedure_call: IDENT LPAREN arguments_opt RPAREN { $$ = {std::string($1.lexeme), std::move($3)}; } ;
+procedure_call: IDENT LPAREN arguments_opt RPAREN { $$ = {std::string($1.lexeme), std::move($3)}; }
+    | IDENT template_open template_arguments GREATER LPAREN arguments_opt RPAREN {
+        $$ = {std::string($1.lexeme), std::move($6), std::move($3)};
+    } ;
 arguments_opt: %empty { $$ = {}; } | arguments { $$ = std::move($1); } ;
 arguments: expression { $$ = {$1}; }
     | arguments COMMA expression { $1.push_back($3); $$ = std::move($1); } ;
+template_arguments: angle_or {
+    $$ = {{ $1, context.program.expressions[$1].source }};
+} | template_arguments COMMA angle_or {
+    $1.push_back({$3, context.program.expressions[$3].source}); $$ = std::move($1);
+} ;
 intrinsic_call: KW_PRESENT LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::present, @$}; }
     | KW_YIELD LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::yield, @$}; }
     | KW_HALT LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::halt, @$}; }
@@ -199,6 +239,28 @@ while_stmt: KW_WHILE LPAREN expression RPAREN block {
 } ;
 
 expression: logical_or { $$ = $1; } ;
+// A top-level '<' or '>' comparison inside one template argument is syntax
+// error; parentheses route that comparison through ordinary expression.
+angle_or: angle_and { $$ = $1; }
+    | angle_or OR angle_and {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::logical_or, $1, $3, @$);
+    } ;
+angle_and: angle_equal { $$ = $1; }
+    | angle_and AND angle_equal {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::logical_and, $1, $3, @$);
+    } ;
+angle_equal: angle_relation { $$ = $1; }
+    | angle_relation EQUAL angle_relation {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::equal, $1, $3, @$);
+    } | angle_relation NOT_EQUAL angle_relation {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::not_equal, $1, $3, @$);
+    } ;
+angle_relation: additive { $$ = $1; }
+    | additive LESS_EQUAL additive {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::less_equal, $1, $3, @$);
+    } | additive GREATER_EQUAL additive {
+        $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::greater_equal, $1, $3, @$);
+    } ;
 logical_or: logical_and { $$ = $1; }
     | logical_or OR logical_and { $$ = context.add_binary(facio::compiler::domain::ast::BinaryOp::logical_or, $1, $3, @$); } ;
 logical_and: equality { $$ = $1; }
@@ -231,14 +293,30 @@ primary: DECIMAL { $$ = context.add_expr(facio::compiler::domain::ast::IntLitera
     | IDENT LPAREN arguments_opt RPAREN {
         $$ = context.add_expr(facio::compiler::domain::ast::CallExpr{std::string($1.lexeme), std::move($3)}, @$);
     }
+    | IDENT TEMPLATE_LESS template_arguments GREATER LPAREN arguments_opt RPAREN {
+        $$ = context.add_expr(facio::compiler::domain::ast::CallExpr{
+            std::string($1.lexeme), std::move($6), std::move($3)}, @$);
+    }
     | record_literal { $$ = $1; }
     | LBRACKET arguments RBRACKET { $$ = context.add_expr(facio::compiler::domain::ast::ArrayList{std::move($2)}, @$); }
     | LBRACKET expression SEMICOLON expression RBRACKET {
         $$ = context.add_expr(facio::compiler::domain::ast::ArrayRepeat{$2, $4}, @$);
     }
+    | LBRACE RBRACE {
+        $$ = context.add_expr(facio::compiler::domain::ast::ZeroInitializer{}, @$);
+    }
+    | LBRACE arguments RBRACE {
+        $$ = context.add_expr(facio::compiler::domain::ast::BraceInitializer{std::move($2), {}}, @$);
+    }
+    | LBRACE field_initializers RBRACE {
+        $$ = context.add_expr(facio::compiler::domain::ast::BraceInitializer{{}, std::move($2)}, @$);
+    }
     | LPAREN expression RPAREN { $$ = context.add_expr(facio::compiler::domain::ast::Grouped{$2}, @$); } ;
 record_literal: IDENT LBRACE field_initializers RBRACE {
     $$ = context.add_expr(facio::compiler::domain::ast::RecordLiteral{std::string($1.lexeme), std::move($3)}, @$);
+} | IDENT TEMPLATE_LESS template_arguments GREATER LBRACE field_initializers RBRACE {
+    $$ = context.add_expr(facio::compiler::domain::ast::RecordLiteral{
+        std::string($1.lexeme), std::move($6), std::move($3)}, @$);
 } ;
 field_initializers: field_initializer { $$ = {$1}; }
     | field_initializers COMMA field_initializer { $1.push_back(std::move($3)); $$ = std::move($1); } ;
@@ -277,6 +355,10 @@ Parser::symbol_type yylex(facio::compiler::adapters::ParseContext& context) {
     TOKEN_CASE(halt_kw, KW_HALT);
     TOKEN_CASE(wait_input_kw, KW_WAIT_INPUT);
     TOKEN_CASE(trap_kw, KW_TRAP);
+    TOKEN_CASE(into_kw, KW_INTO);
+    TOKEN_CASE(template_kw, KW_TEMPLATE);
+    TOKEN_CASE(requires_kw, KW_REQUIRES);
+    TOKEN_CASE(template_less, TEMPLATE_LESS);
     TOKEN_CASE(left_paren, LPAREN);
     TOKEN_CASE(right_paren, RPAREN);
     TOKEN_CASE(left_brace, LBRACE);
@@ -311,7 +393,9 @@ Parser::symbol_type yylex(facio::compiler::adapters::ParseContext& context) {
     return Parser::make_INVALID(token.source);
 }
 
-void Parser::error(const location_type&, const std::string&) {}
+void Parser::error(const location_type& source, const std::string&) {
+    if (context.error_source.end <= context.error_source.begin) context.error_source = source;
+}
 
 } // namespace facio::compiler::adapters::generated
 

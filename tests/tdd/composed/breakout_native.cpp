@@ -369,9 +369,17 @@ void row_remaining_matches_bricks() {
     const auto at = source.find(declaration);
     tt::expect(at != std::string::npos, "production source declares internal row counters");
     if (at == std::string::npos) return;
-    source.replace(at, declaration.size(), "output int row_remaining[ROWS];");
+    source.erase(at, declaration.size());
+    for (auto position = source.find("row_remaining"); position != std::string::npos;
+         position = source.find("row_remaining", position + sizeof("frame.row_remaining") - 1))
+        source.replace(position, sizeof("row_remaining") - 1, "frame.row_remaining");
+    const std::string field = "int bricks[BRICK_COUNT];";
+    const auto field_at = source.find(field);
+    tt::expect(field_at != std::string::npos, "Frame template contains the brick array field");
+    if (field_at == std::string::npos) return;
+    source.insert(field_at + field.size(), " int row_remaining[ROWS];");
     auto image = subleq::tests::fixtures::compile_subleq(source);
-    tt::expect(image && image->exports.size() == 3,
+    tt::expect(image && image->exports.size() == 2,
                "test-visible row counters compile from the production game source");
     if (!image) return;
     Machine machine;
@@ -392,10 +400,7 @@ void row_remaining_matches_bricks() {
         if (!snapshot) { consistent = false; break; }
         const auto frame = std::ranges::find_if(*snapshot,
             [](const auto& item) { return item.name == "frame"; });
-        const auto rows = std::ranges::find_if(*snapshot,
-            [](const auto& item) { return item.name == "row_remaining"; });
-        if (frame == snapshot->end() || rows == snapshot->end() ||
-            frame->values.size() != 74 || rows->values.size() != 5) {
+        if (frame == snapshot->end() || frame->values.size() != 79) {
             consistent = false;
             break;
         }
@@ -403,8 +408,8 @@ void row_remaining_matches_bricks() {
         for (std::size_t row = 0; row < 5; ++row) {
             const auto first = frame->values.begin() + 24 + row * 10;
             const auto live = static_cast<Cell>(std::count(first, first + 10, Cell{1}));
-            consistent &= rows->values[row] == live;
-            total += rows->values[row];
+            consistent &= frame->values[74 + row] == live;
+            total += frame->values[74 + row];
         }
         consistent &= total == frame->values[23];
     }

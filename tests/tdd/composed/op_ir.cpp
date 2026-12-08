@@ -36,7 +36,8 @@ std::optional<o::Program> lower(std::string_view text) {
 }
 
 void basic_and_atomic_structure() {
-    auto program = lower("output int x; output int y; x = 1; (x,y) = (y,x); present();");
+    auto program = lower("struct Pair { int x; int y; }; output Pair result; "
+        "result.x = 1; (result.x,result.y) = (result.y,result.x); present();");
     tt::expect(bool(program), "real source reaches independent OpIR");
     if (!program) return;
     auto verified = facio::compiler::backends::subleq_target::OpVerifier{}.verify(*program);
@@ -124,7 +125,8 @@ void malformed_references() {
 }
 
 void executable_operations() {
-    auto program = lower("output int x; output int y; x = 1; (x,y) = (y,x); present();");
+    auto program = lower("struct Pair { int x; int y; }; output Pair result; "
+        "result.x = 1; (result.x,result.y) = (result.y,result.x); present();");
     tt::expect(bool(program), "executable OpIR source lowers");
     if (!program) return;
     auto machine = facio::compiler::backends::subleq_target::OpExecutor::load(std::move(*program));
@@ -132,9 +134,10 @@ void executable_operations() {
     if (!machine) return;
     auto state = machine->run(1000);
     tt::expect(state && *state == facio::compiler::backends::subleq_target::OpExecutionState::presented &&
-               machine->last_snapshot().outputs.size() == 2 &&
-               machine->last_snapshot().outputs[0].second.scalar == 0 &&
-               machine->last_snapshot().outputs[1].second.scalar == 1,
+               machine->last_snapshot().outputs.size() == 1 &&
+               machine->last_snapshot().outputs[0].second.fields.size() == 2 &&
+               machine->last_snapshot().outputs[0].second.fields[0].second.scalar == 0 &&
+               machine->last_snapshot().outputs[0].second.fields[1].second.scalar == 1,
                "OpIR executes parallel assignment from old values");
 }
 
@@ -209,8 +212,8 @@ void verifier_rejects_weak_trap_effect() {
 }
 
 void verifier_rejects_trap_between_commits() {
-    auto program = lower("output int left; output int right; "
-                         "(left,right) = (1,2); present();");
+    auto program = lower("struct Pair { int left; int right; }; output Pair result; "
+                         "(result.left,result.right) = (1,2); present();");
     tt::expect(program && facio::compiler::backends::subleq_target::OpVerifier{}.verify(*program),
                "real parallel assignment commits both prepared values");
     if (!program) return;

@@ -14,15 +14,18 @@ struct FibPower {
     U128 previous;
 };
 
-input int n;
-input int mode;
-input int left_exponent;
-input int right_exponent;
-input int use_custom;
-input int init0[4];
-input int init1[4];
-output int out[4];
-output int power_words[8];
+struct FibRequest {
+    int n;
+    int mode;
+    int left_exponent;
+    int right_exponent;
+    int use_custom;
+    U128 init0;
+    U128 init1;
+};
+struct FibResponse { U128 out; FibPower power; };
+input FibRequest request;
+output FibResponse response;
 
 FibPower fib_result;
 FibPower square_result;
@@ -225,17 +228,17 @@ procedure fib_power(int exponent) {
 }
 
 // mode 0: Fibonacci; mode 1: Q^left * Q^right; mode 2: (Q^left)^2.
-if (mode == 0) {
-    if (n < 0) { trap(); }
-    fib_power(n);
-} else if (mode == 1) {
-    if (left_exponent < 0 || right_exponent < 0) { trap(); }
-    fib_power(left_exponent); first_power = power_result;
-    fib_power(right_exponent); second_power = power_result;
+if (request.mode == 0) {
+    if (request.n < 0) { trap(); }
+    fib_power(request.n);
+} else if (request.mode == 1) {
+    if (request.left_exponent < 0 || request.right_exponent < 0) { trap(); }
+    fib_power(request.left_exponent); first_power = power_result;
+    fib_power(request.right_exponent); second_power = power_result;
     fib_multiply(first_power, second_power); power_result = fib_result;
-} else if (mode == 2) {
-    if (left_exponent < 0) { trap(); }
-    fib_power(left_exponent); first_power = power_result;
+} else if (request.mode == 2) {
+    if (request.left_exponent < 0) { trap(); }
+    fib_power(request.left_exponent); first_power = power_result;
     fib_square(first_power); power_result = square_result;
 } else {
     trap();
@@ -244,24 +247,14 @@ if (mode == 0) {
 // The returned row is (current, previous), so Q^n*[F1,F0] yields F_n.
 initial0 = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
 initial1 = U128 { w0: 1, w1: 0, w2: 0, w3: 0 };
-if (use_custom != 0) {
-    initial0 = U128 { w0: init0[0], w1: init0[1], w2: init0[2], w3: init0[3] };
-    initial1 = U128 { w0: init1[0], w1: init1[1], w2: init1[2], w3: init1[3] };
+if (request.use_custom != 0) {
+    initial0 = request.init0;
+    initial1 = request.init1;
 }
 mul_u128(power_result.current, initial1); first_term = mul_result;
 mul_u128(power_result.previous, initial0); second_term = mul_result;
 add_u128(first_term, second_term); final_value = add_result;
-out[0] = final_value.w0;
-out[1] = final_value.w1;
-out[2] = final_value.w2;
-out[3] = final_value.w3;
-power_words[0] = power_result.current.w0;
-power_words[1] = power_result.current.w1;
-power_words[2] = power_result.current.w2;
-power_words[3] = power_result.current.w3;
-power_words[4] = power_result.previous.w0;
-power_words[5] = power_result.previous.w1;
-power_words[6] = power_result.previous.w2;
-power_words[7] = power_result.previous.w3;
+response.out = final_value;
+response.power = power_result;
 present();
 halt();

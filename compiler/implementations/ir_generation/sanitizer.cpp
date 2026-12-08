@@ -14,25 +14,52 @@ SourceTypeAcyclicity::check(const domain::ast::Program& program) noexcept {
         namespace a = domain::ast;
         std::vector<const a::StructDef*> records;
         std::unordered_map<std::string, std::uint32_t> names;
+        std::unordered_map<std::string, std::vector<std::uint32_t>> template_names;
+        std::vector<bool> template_nodes;
         for (const auto& item : program.globals) {
             const auto* record = std::get_if<a::StructDef>(&item);
             if (!record) continue;
             const auto id = static_cast<std::uint32_t>(records.size());
             if (!names.emplace(record->name, id).second) return true;
             records.push_back(record);
+            template_nodes.push_back(false);
         }
+        for (const auto& templated : program.templates)
+            if (const auto* record = std::get_if<a::StructDef>(&templated.declaration)) {
+                const auto id = static_cast<std::uint32_t>(records.size());
+                records.push_back(record);
+                template_nodes.push_back(true);
+                template_names[record->name].push_back(id);
+            }
+        std::vector<std::string> labels;
+        labels.reserve(records.size());
+        for (std::size_t id = 0; id < records.size(); ++id)
+            labels.push_back(template_nodes[id]
+                ? records[id]->name + "<template#" + std::to_string(id) + ">"
+                : records[id]->name);
         std::vector<graph::Edge> edges;
         for (std::uint32_t id = 0; id < records.size(); ++id)
-            for (const auto& field : records[id]->fields)
+            for (const auto& field : records[id]->fields) {
                 if (const auto found = names.find(field.type.name); found != names.end())
                     edges.push_back({id, found->second, field.type.source});
+                if (const auto found = template_names.find(field.type.name);
+                    found != template_names.end())
+                    for (const auto candidate : found->second)
+                        edges.push_back({id, candidate, field.type.source});
+            }
         const auto found = graph::cycles(static_cast<std::uint32_t>(records.size()), edges);
         if (found.empty()) return true;
-        CompileFailure failure{CompileError::recursive_type, {}, {}};
+        bool template_cycle = false;
+        for (const auto& witness : found)
+            for (const auto& step : witness.steps)
+                template_cycle |= template_nodes[step.from] || template_nodes[step.to];
+        CompileFailure failure{template_cycle
+            ? CompileError::cyclic_compile_time_dependency
+            : CompileError::recursive_type, {}, {}};
         for (const auto& witness : found) {
             DependencyCycle cycle;
             for (const auto& step : witness.steps)
-                cycle.steps.push_back({records[step.from]->name, records[step.to]->name,
+                cycle.steps.push_back({labels[step.from], labels[step.to],
                                        {step.source.begin, step.source.end}});
             if (!cycle.steps.empty()) failure.cycles.push_back(std::move(cycle));
         }
@@ -53,15 +80,20 @@ SourceCallAcyclicity::check(const domain::ast::Program& program) noexcept {
         struct Body { domain::SourceSpan source; std::uint32_t owner; };
         std::vector<std::string> names;
         std::vector<Body> bodies;
+        std::vector<bool> runtime_nodes;
+        std::vector<bool> template_nodes;
         std::unordered_map<std::string, std::uint32_t> procedures;
         std::unordered_map<std::string, std::uint32_t> functions;
-        const auto procedure_count = static_cast<std::uint32_t>(program.procedures.size());
+        std::unordered_map<std::string, std::vector<std::uint32_t>> template_procedures;
+        std::unordered_map<std::string, std::vector<std::uint32_t>> template_functions;
         for (const auto& procedure : program.procedures) {
             const auto id = static_cast<std::uint32_t>(names.size());
             if (procedure.body.value >= program.blocks.size() ||
                 !procedures.emplace(procedure.name, id).second) return true;
             names.push_back(procedure.name);
             bodies.push_back({program.blocks[procedure.body].source, id});
+            runtime_nodes.push_back(true);
+            template_nodes.push_back(false);
         }
         for (const auto& item : program.globals) {
             const auto* function = std::get_if<a::ConstevalFunction>(&item);
@@ -71,6 +103,29 @@ SourceCallAcyclicity::check(const domain::ast::Program& program) noexcept {
                 !functions.emplace(function->name, id).second) return true;
             names.push_back(function->name);
             bodies.push_back({program.blocks[function->body].source, id});
+            runtime_nodes.push_back(false);
+            template_nodes.push_back(false);
+        }
+        for (std::size_t index = 0; index < program.templates.size(); ++index) {
+            const auto& templated = program.templates[index];
+            if (const auto* procedure = std::get_if<a::Procedure>(&templated.declaration)) {
+                if (procedure->body.value >= program.blocks.size()) return true;
+                const auto id = static_cast<std::uint32_t>(names.size());
+                names.push_back(procedure->name + "<template#" + std::to_string(index) + ">");
+                bodies.push_back({program.blocks[procedure->body].source, id});
+                runtime_nodes.push_back(true);
+                template_nodes.push_back(true);
+                template_procedures[procedure->name].push_back(id);
+            } else if (const auto* function =
+                           std::get_if<a::ConstevalFunction>(&templated.declaration)) {
+                if (function->body.value >= program.blocks.size()) return true;
+                const auto id = static_cast<std::uint32_t>(names.size());
+                names.push_back(function->name + "<template#" + std::to_string(index) + ">");
+                bodies.push_back({program.blocks[function->body].source, id});
+                runtime_nodes.push_back(false);
+                template_nodes.push_back(true);
+                template_functions[function->name].push_back(id);
+            }
         }
         std::ranges::sort(bodies, {}, [](const Body& body) { return body.source.begin; });
         const auto owner_of = [&](domain::SourceSpan source) -> std::uint32_t {
@@ -86,21 +141,41 @@ SourceCallAcyclicity::check(const domain::ast::Program& program) noexcept {
             const auto* call = std::get_if<a::Call>(&statement.node);
             if (!call) continue;
             const auto owner = owner_of(statement.source);
-            if (owner >= procedure_count) continue;
-            if (const auto target = procedures.find(call->name); target != procedures.end())
-                edges.push_back({owner, target->second, statement.source});
+            if (owner >= names.size() || !runtime_nodes[owner]) continue;
+            if (call->template_arguments.empty()) {
+                if (const auto target = procedures.find(call->name);
+                    target != procedures.end())
+                    edges.push_back({owner, target->second, statement.source});
+            } else if (const auto target = template_procedures.find(call->name);
+                       target != template_procedures.end()) {
+                for (const auto candidate : target->second)
+                    edges.push_back({owner, candidate, statement.source});
+            }
         }
         for (const auto& expression : program.expressions) {
             const auto* call = std::get_if<a::CallExpr>(&expression.node);
             if (!call) continue;
             const auto owner = owner_of(expression.source);
             if (owner >= names.size()) continue;
-            if (const auto target = functions.find(call->name); target != functions.end())
-                edges.push_back({owner, target->second, expression.source});
+            if (call->template_arguments.empty()) {
+                if (const auto target = functions.find(call->name);
+                    target != functions.end())
+                    edges.push_back({owner, target->second, expression.source});
+            } else if (const auto target = template_functions.find(call->name);
+                       target != template_functions.end()) {
+                for (const auto candidate : target->second)
+                    edges.push_back({owner, candidate, expression.source});
+            }
         }
         const auto found = graph::cycles(static_cast<std::uint32_t>(names.size()), edges);
         if (found.empty()) return true;
-        CompileFailure failure{CompileError::recursive_call, {}, {}};
+        bool template_cycle = false;
+        for (const auto& witness : found)
+            for (const auto& step : witness.steps)
+                template_cycle |= template_nodes[step.from] || template_nodes[step.to];
+        CompileFailure failure{template_cycle
+            ? CompileError::cyclic_compile_time_dependency
+            : CompileError::recursive_call, {}, {}};
         for (const auto& witness : found) {
             DependencyCycle cycle;
             for (const auto& step : witness.steps)

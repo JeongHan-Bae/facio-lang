@@ -44,6 +44,9 @@ int main(int argc, char** argv) {
             if (error.origin.end > error.origin.begin)
                 std::cerr << " at bytes " << error.origin.begin << ':' << error.origin.end;
             std::cerr << '\n';
+            for (const auto& related : error.related_origins)
+                std::cerr << "  related declaration at bytes " << related.begin << ':'
+                          << related.end << '\n';
             for (const auto& cycle : error.cycles) {
                 if (cycle.steps.empty()) continue;
                 std::cerr << "  cycle: " << cycle.steps.front().from;
@@ -68,9 +71,7 @@ int main(int argc, char** argv) {
             }
             std::ofstream output(argv[5]);
             if (!output) throw std::runtime_error("cannot open output file");
-            facio::compiler::ports::ArtifactWriter<subleq::ProgramImage> auto writer =
-                facio::compiler::adapters::NlohmannProgramImageWriter{};
-            auto written = writer.write(*image, output);
+            auto written = facio::compiler::adapters::NlohmannProgramImageWriter::write(*image, output);
             if (!written) {
                 std::cerr << "output error: " << static_cast<int>(written.error()) << '\n';
                 return 1;

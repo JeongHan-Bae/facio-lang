@@ -19,20 +19,56 @@ endif()
 add_library(facio_semantic_ast STATIC implementations/semantic_ast/builder.cpp)
 target_include_directories(facio_semantic_ast PUBLIC include PRIVATE .)
 target_link_libraries(facio_semantic_ast PUBLIC jh::jh-toolkit)
+set(FACIO_MAX_PREREQUISITE_DEPTH 128 CACHE STRING
+    "Maximum active FacIO compile-time prerequisite stack depth")
+if(NOT FACIO_MAX_PREREQUISITE_DEPTH MATCHES "^[1-9][0-9]*$" OR
+   FACIO_MAX_PREREQUISITE_DEPTH GREATER 4096)
+    message(FATAL_ERROR "FACIO_MAX_PREREQUISITE_DEPTH must be an integer from 1 to 4096")
+endif()
+target_compile_definitions(facio_semantic_ast PUBLIC
+    FACIO_MAX_PREREQUISITE_DEPTH=${FACIO_MAX_PREREQUISITE_DEPTH})
 
 add_library(facio_high_ir STATIC
     implementations/ir_generation/generator.cpp
+    implementations/ir_generation/pruner.cpp
+    implementations/ir_generation/semantic_compactor.cpp
     implementations/ir_generation/sanitizer.cpp)
 target_include_directories(facio_high_ir PUBLIC include PRIVATE .)
 target_link_libraries(facio_high_ir PUBLIC jh::jh-toolkit)
 
+add_library(facio_dependent_graph STATIC
+    implementations/template_resolution/dependent_graph.cpp)
+target_include_directories(facio_dependent_graph PUBLIC include PRIVATE .)
+target_link_libraries(facio_dependent_graph PUBLIC jh::jh-toolkit)
+
+add_library(facio_template_ast_specializer STATIC
+    implementations/template_resolution/ast_specializer.cpp)
+target_include_directories(facio_template_ast_specializer PUBLIC include PRIVATE .)
+target_link_libraries(facio_template_ast_specializer PUBLIC jh::jh-toolkit)
+
+add_library(facio_template_definition_validator STATIC
+    implementations/template_resolution/definition_validator.cpp)
+target_include_directories(facio_template_definition_validator PUBLIC include PRIVATE .)
+target_link_libraries(facio_template_definition_validator PUBLIC jh::jh-toolkit)
+
 add_library(facio_mid_lowering STATIC
+    implementations/lowering/into_expander.cpp
     implementations/lowering/mid_lowering.cpp
     implementations/lowering/mid_verifier.cpp
     implementations/lowering/mid_consteval_pass.cpp
+    implementations/lowering/mid_runtime_pruner.cpp
     implementations/lowering/mid_executor.cpp)
 target_include_directories(facio_mid_lowering PUBLIC include PRIVATE .)
 target_link_libraries(facio_mid_lowering PUBLIC jh::jh-toolkit)
+
+add_library(facio_prerequisite_evaluator STATIC
+    implementations/template_resolution/prerequisite_evaluator.cpp
+    implementations/template_resolution/candidate_resolver.cpp)
+target_include_directories(facio_prerequisite_evaluator PUBLIC include PRIVATE .)
+target_link_libraries(facio_prerequisite_evaluator PUBLIC
+    facio_high_ir facio_mid_lowering)
+target_link_libraries(facio_semantic_ast PUBLIC
+    facio_prerequisite_evaluator facio_template_ast_specializer)
 
 if(FACIO_BUILD_SUBLEQ_BACKEND)
 add_library(facio_subleq_op_lowering STATIC
@@ -40,7 +76,7 @@ add_library(facio_subleq_op_lowering STATIC
     backends/subleq/lowering/op_verifier.cpp
     backends/subleq/lowering/op_executor.cpp)
 target_include_directories(facio_subleq_op_lowering PUBLIC include PRIVATE .)
-target_link_libraries(facio_subleq_op_lowering PUBLIC subleq::machine_spec)
+target_link_libraries(facio_subleq_op_lowering PUBLIC facio_mid_lowering subleq::machine_spec)
 
 add_library(facio_subleq_machine_layout STATIC
     backends/subleq/lowering/machine_layout.cpp)
@@ -82,7 +118,8 @@ add_library(facio::language ALIAS facio_language)
 target_include_directories(facio_language PUBLIC include PRIVATE .)
 target_link_libraries(facio_language PUBLIC
     facio_flex_scanner facio_bison_parser
-    facio_semantic_ast facio_high_ir
+    facio_semantic_ast facio_high_ir facio_dependent_graph
+    facio_template_definition_validator
     facio_mid_lowering)
 
 if(FACIO_BUILD_SUBLEQ_BACKEND)
@@ -103,6 +140,100 @@ if(BUILD_TESTING)
     target_include_directories(facio-language-unit PRIVATE .)
     target_link_libraries(facio-language-unit PRIVATE facio_language jh::test::jh-tiny-test)
     add_test(NAME language-core-unit COMMAND facio-language-unit)
+
+    add_executable(facio-check-places-unit ../tests/tdd/unit/check_places.cpp)
+    target_include_directories(facio-check-places-unit PRIVATE . include)
+    target_link_libraries(facio-check-places-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME check-places-unit COMMAND facio-check-places-unit)
+
+    add_executable(facio-into-syntax-unit ../tests/tdd/unit/into_syntax.cpp)
+    target_include_directories(facio-into-syntax-unit PRIVATE . include)
+    target_link_libraries(facio-into-syntax-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME into-syntax-unit COMMAND facio-into-syntax-unit)
+
+    add_executable(facio-interleaved-syntax-unit ../tests/tdd/unit/interleaved_syntax.cpp)
+    target_include_directories(facio-interleaved-syntax-unit PRIVATE . include)
+    target_link_libraries(facio-interleaved-syntax-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME interleaved-syntax-unit COMMAND facio-interleaved-syntax-unit)
+
+    add_executable(facio-declaration-order-composed ../tests/tdd/composed/declaration_order.cpp)
+    target_include_directories(facio-declaration-order-composed PRIVATE . include)
+    target_link_libraries(facio-declaration-order-composed PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME declaration-order-composed COMMAND facio-declaration-order-composed)
+    set_tests_properties(declaration-order-composed PROPERTIES TIMEOUT 30)
+
+    add_executable(facio-template-syntax-unit ../tests/tdd/unit/template_syntax.cpp)
+    target_include_directories(facio-template-syntax-unit PRIVATE . include)
+    target_link_libraries(facio-template-syntax-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME template-syntax-unit COMMAND facio-template-syntax-unit)
+
+    add_executable(facio-initialization-syntax-unit ../tests/tdd/unit/initialization_syntax.cpp)
+    target_include_directories(facio-initialization-syntax-unit PRIVATE . include)
+    target_link_libraries(facio-initialization-syntax-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME initialization-syntax-unit COMMAND facio-initialization-syntax-unit)
+
+    add_executable(facio-initialization-composed ../tests/tdd/composed/initialization.cpp)
+    target_include_directories(facio-initialization-composed PRIVATE . include)
+    target_link_libraries(facio-initialization-composed PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME initialization-composed COMMAND facio-initialization-composed)
+
+    add_executable(facio-template-source-unit ../tests/tdd/unit/template_source.cpp)
+    target_include_directories(facio-template-source-unit PRIVATE . include)
+    target_link_libraries(facio-template-source-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME template-source-unit COMMAND facio-template-source-unit)
+
+    add_executable(facio-dependent-graph-unit ../tests/tdd/unit/dependent_graph.cpp)
+    target_include_directories(facio-dependent-graph-unit PRIVATE . include)
+    target_link_libraries(facio-dependent-graph-unit PRIVATE
+        facio::language facio_dependent_graph jh::test::jh-tiny-test)
+    add_test(NAME dependent-graph-unit COMMAND facio-dependent-graph-unit)
+
+    add_executable(facio-prerequisite-evaluator-composed
+        ../tests/tdd/composed/prerequisite_evaluator.cpp)
+    target_include_directories(facio-prerequisite-evaluator-composed PRIVATE . include)
+    target_link_libraries(facio-prerequisite-evaluator-composed PRIVATE
+        facio::language facio_prerequisite_evaluator jh::test::jh-tiny-test)
+    add_test(NAME prerequisite-evaluator-composed COMMAND facio-prerequisite-evaluator-composed)
+
+    add_executable(facio-high-pruner-unit ../tests/tdd/unit/high_pruner.cpp)
+    target_include_directories(facio-high-pruner-unit PRIVATE . include)
+    target_link_libraries(facio-high-pruner-unit PRIVATE facio_high_ir jh::test::jh-tiny-test)
+    add_test(NAME high-pruner-unit COMMAND facio-high-pruner-unit)
+
+    add_executable(facio-semantic-compactor-unit ../tests/tdd/unit/semantic_compactor.cpp)
+    target_include_directories(facio-semantic-compactor-unit PRIVATE . include)
+    target_link_libraries(facio-semantic-compactor-unit PRIVATE
+        facio::language facio_high_ir jh::test::jh-tiny-test)
+    add_test(NAME semantic-compactor-unit COMMAND facio-semantic-compactor-unit)
+
+    add_executable(facio-binding-ids-unit ../tests/tdd/unit/binding_ids.cpp)
+    target_include_directories(facio-binding-ids-unit PRIVATE . include)
+    target_link_libraries(facio-binding-ids-unit PRIVATE
+        facio::language facio_high_ir jh::test::jh-tiny-test)
+    add_test(NAME binding-ids-unit COMMAND facio-binding-ids-unit)
+
+    add_executable(facio-ast-specializer-unit ../tests/tdd/unit/ast_specializer.cpp)
+    target_include_directories(facio-ast-specializer-unit PRIVATE . include)
+    target_link_libraries(facio-ast-specializer-unit PRIVATE
+        facio::language facio_template_ast_specializer jh::test::jh-tiny-test)
+    add_test(NAME ast-specializer-unit COMMAND facio-ast-specializer-unit)
+
+    add_executable(facio-template-procedure-composed
+        ../tests/tdd/composed/template_procedure.cpp)
+    target_include_directories(facio-template-procedure-composed PRIVATE . include)
+    target_link_libraries(facio-template-procedure-composed PRIVATE
+        facio::language jh::test::jh-tiny-test)
+    add_test(NAME template-procedure-composed COMMAND facio-template-procedure-composed)
+
+    add_executable(facio-into-semantic-unit ../tests/tdd/unit/into_semantic.cpp)
+    target_include_directories(facio-into-semantic-unit PRIVATE . include)
+    target_link_libraries(facio-into-semantic-unit PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME into-semantic-unit COMMAND facio-into-semantic-unit)
+
+    add_executable(facio-into-expansion-composed ../tests/tdd/composed/into_expansion.cpp)
+    target_include_directories(facio-into-expansion-composed PRIVATE . include)
+    target_link_libraries(facio-into-expansion-composed PRIVATE facio::language jh::test::jh-tiny-test)
+    add_test(NAME into-expansion-composed COMMAND facio-into-expansion-composed)
 
     add_executable(facio-target-port-unit ../tests/tdd/unit/target_port.cpp)
     target_include_directories(facio-target-port-unit PRIVATE . include)

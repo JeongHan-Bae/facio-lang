@@ -13,7 +13,7 @@ Feature: Four-word Fibonacci through one compiled Subleq image
     Given the VM is reset from that initial image
     And one complete input version contains n = <n>
     When the VM runs with a large instruction budget
-    Then exactly one present event publishes out0 = <w0>, out1 = <w1>, out2 = <w2>, out3 = <w3>
+    Then exactly one present event publishes result words <w0>, <w1>, <w2>, <w3>
     And each output is a signed int32 value
     And resuming the VM reaches halt without another present
     And subsequent run calls preserve that terminal state without new events

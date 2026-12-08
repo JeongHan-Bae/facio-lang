@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fib_power_bdd {
@@ -86,8 +88,28 @@ std::vector<Cell> pair_words(const PowerWords& power) {
     return result;
 }
 
+subleq::runtime::FrameSnapshot fib_inputs(Cell n, Cell mode, Cell left,
+                                          Cell right, Cell custom,
+                                          FourWords initial0 = {},
+                                          FourWords initial1 = {}) {
+    std::vector<Cell> request{n, mode, left, right, custom};
+    request.insert(request.end(), initial0.begin(), initial0.end());
+    request.insert(request.end(), initial1.begin(), initial1.end());
+    return {{"request", std::move(request)}};
+}
+
+subleq::runtime::FrameSnapshot matrix_inputs(const std::vector<Cell>& a,
+                                             const std::vector<Cell>& b) {
+    std::vector<Cell> request = a;
+    request.insert(request.end(), b.begin(), b.end());
+    request.push_back(0);
+    return {{"request", std::move(request)}};
+}
+
 std::optional<std::vector<Cell>> drive_frame(subleq::runtime::Machine& machine,
                                               std::string_view name,
+                                              std::size_t root_length,
+                                              std::size_t offset,
                                               std::size_t length) {
     std::optional<std::vector<Cell>> output;
     std::size_t publications = 0;
@@ -101,9 +123,11 @@ std::optional<std::vector<Cell>> drive_frame(subleq::runtime::Machine& machine,
             if (!frame) return std::nullopt;
             const auto found = std::ranges::find_if(*frame,
                 [&](const auto& field) { return field.name == name; });
-            if (found == frame->end() || found->values.size() != length)
+            if (found == frame->end() || found->values.size() != root_length ||
+                offset + length > root_length)
                 return std::nullopt;
-            output = found->values;
+            output.emplace(found->values.begin() + static_cast<std::ptrdiff_t>(offset),
+                           found->values.begin() + static_cast<std::ptrdiff_t>(offset + length));
             continue;
         }
         return step->status == subleq::runtime::Status::halted && publications == 1
@@ -124,12 +148,8 @@ struct BudgetTrace {
 std::optional<BudgetTrace> run_budget(const subleq::ProgramImage& image,
                                       std::uint32_t budget, Cell n) {
     subleq::runtime::Machine machine;
-    if (!machine.load(image) ||
-        !machine.submit_inputs({
-            {"n", {n}}, {"mode", {0}}, {"left_exponent", {0}},
-            {"right_exponent", {0}}, {"use_custom", {0}},
-            {"init0", {0, 0, 0, 0}}, {"init1", {0, 0, 0, 0}}
-        })) return std::nullopt;
+    if (!machine.load(image) || !machine.submit_inputs(fib_inputs(n, 0, 0, 0, 0)))
+        return std::nullopt;
     BudgetTrace trace;
     for (std::size_t call = 0; call < 50'000'000; ++call) {
         const auto step = machine.run(budget);
@@ -204,15 +224,9 @@ public:
     void run(std::int64_t n, std::int64_t custom,
              std::int64_t f0, std::int64_t f1,
              cucumber::StepContext& context) {
-        const subleq::runtime::FrameSnapshot inputs{
-            {"n", {static_cast<Cell>(n)}},
-            {"mode", {0}},
-            {"left_exponent", {0}},
-            {"right_exponent", {0}},
-            {"use_custom", {static_cast<Cell>(custom)}},
-            {"init0", {static_cast<Cell>(f0), 0, 0, 0}},
-            {"init1", {static_cast<Cell>(f1), 0, 0, 0}}
-        };
+        const auto inputs = fib_inputs(static_cast<Cell>(n), 0, 0, 0,
+            static_cast<Cell>(custom), {static_cast<Cell>(f0), 0, 0, 0},
+            {static_cast<Cell>(f1), 0, 0, 0});
         if (!suite_.machine.submit_inputs(inputs)) {
             context.expect(false, "FibPower host input version is accepted");
             return;
@@ -229,8 +243,8 @@ public:
                 const auto frame = suite_.machine.published_frame();
                 if (frame) {
                     const auto found = std::ranges::find_if(*frame,
-                        [](const auto& field) { return field.name == "out"; });
-                    if (found == frame->end() || found->values.size() != 4) continue;
+                        [](const auto& field) { return field.name == "response"; });
+                    if (found == frame->end() || found->values.size() != 12) continue;
                     std::array<Cell, 4> result{};
                     for (std::size_t i = 0; i < 4; ++i)
                         result[i] = found->values[i];
@@ -289,32 +303,24 @@ public:
                 context.expect(false, "specialized feature row is valid");
                 continue;
             }
-            const subleq::runtime::FrameSnapshot fib_inputs{
-                {"n", {0}}, {"mode", {*mode}},
-                {"left_exponent", {*m}}, {"right_exponent", {*n}},
-                {"use_custom", {0}}, {"init0", {0, 0, 0, 0}},
-                {"init1", {0, 0, 0, 0}}
-            };
-            if (!suite_.machine.reset() || !suite_.machine.submit_inputs(fib_inputs)) {
+            if (!suite_.machine.reset() ||
+                !suite_.machine.submit_inputs(fib_inputs(0, *mode, *m, *n, 0))) {
                 context.expect(false, "specialized input resets and submits");
                 continue;
             }
-            const auto special = drive_frame(suite_.machine, "power_words", 8);
+            const auto special = drive_frame(suite_.machine, "response", 12, 4, 8);
             const std::vector<Cell> a{
                 *an, 0, 0, 0, *ac, 0, 0, 0,
                 *ac, 0, 0, 0, *ap, 0, 0, 0};
             const std::vector<Cell> b{
                 *bn, 0, 0, 0, *bc, 0, 0, 0,
                 *bc, 0, 0, 0, *bp, 0, 0, 0};
-            const subleq::runtime::FrameSnapshot matrix_inputs{
-                {"a", a}, {"b", b}, {"alias_mode", {0}}
-            };
             if (!suite_.matrix_machine.reset() ||
-                !suite_.matrix_machine.submit_inputs(matrix_inputs)) {
+                !suite_.matrix_machine.submit_inputs(matrix_inputs(a, b))) {
                 context.expect(false, "general matrix input resets and submits");
                 continue;
             }
-            const auto general = drive_frame(suite_.matrix_machine, "out", 16);
+            const auto general = drive_frame(suite_.matrix_machine, "response", 16, 0, 16);
             const std::vector<Cell> expected{
                 *cc, 0, 0, 0, *cp, 0, 0, 0};
             bool passed = special && general && *special == expected &&
@@ -358,27 +364,19 @@ public:
                                 add_words(target->current, target->previous) == target->next;
         context.expect(valid_next, "each feature next field derives from its two stored fields");
         if (!valid_next) return;
-        const subleq::runtime::FrameSnapshot specialized_inputs{
-            {"n", {0}}, {"mode", {1}}, {"left_exponent", {93}},
-            {"right_exponent", {94}}, {"use_custom", {0}},
-            {"init0", {0, 0, 0, 0}}, {"init1", {0, 0, 0, 0}}
-        };
         if (!suite_.machine.reset() ||
-            !suite_.machine.submit_inputs(specialized_inputs)) {
+            !suite_.machine.submit_inputs(fib_inputs(0, 1, 93, 94, 0))) {
             context.expect(false, "specialized boundary input resets and submits");
             return;
         }
-        const auto specialized = drive_frame(suite_.machine, "power_words", 8);
-        const subleq::runtime::FrameSnapshot general_inputs{
-            {"a", matrix_words(*left)}, {"b", matrix_words(*right)},
-            {"alias_mode", {0}}
-        };
+        const auto specialized = drive_frame(suite_.machine, "response", 12, 4, 8);
         if (!suite_.matrix_machine.reset() ||
-            !suite_.matrix_machine.submit_inputs(general_inputs)) {
+            !suite_.matrix_machine.submit_inputs(matrix_inputs(
+                matrix_words(*left), matrix_words(*right)))) {
             context.expect(false, "general boundary input resets and submits");
             return;
         }
-        const auto general = drive_frame(suite_.matrix_machine, "out", 16);
+        const auto general = drive_frame(suite_.matrix_machine, "response", 16, 0, 16);
         suite_.boundary_matched = specialized && general &&
                                   *specialized == pair_words(*target) &&
                                   *general == matrix_words(*target);

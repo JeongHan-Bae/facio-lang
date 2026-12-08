@@ -1,9 +1,7 @@
 # Build and test FacIO
 
-FacIO ships two independent products: the native compiler `facioc` and the SUBLEQ virtual machine `subleq-vm`. The FacIO
-language-core target does not consume the machine contract. The explicitly selected SUBLEQ backend and VM share that
-contract, but neither product links the other's implementation. With `--target subleq`, the compiler emits a versioned
-JSON Program Image; the VM can load any conforming image.
+Build `facioc` and `subleq-vm` separately or together with the Native preset. The
+[architecture](docs/architecture.md#dependency-direction-and-boundaries) defines their dependency boundary.
 
 ## Dependency acquisition
 
@@ -54,8 +52,8 @@ The minimal example publishes one frame event and halts. By default the Native C
 `HALTED`, plus readable output values when present, such as `OUTPUT result=[42]`. Use
 `subleq-vm --trace <program.subleq.json>` to add PC and Guest Cycle Count to each status and show intermediate budget
 returns. Errors and source-located language traps remain visible in both modes. The WASM Runner writes no status
-lines; [Node machine tests](../tests/wasm-node/) inspect its state directly, including the independently
-authored [VM fixture](../tests/fixtures/runtime/independent-image.json). The browser page shows only the Breakout game
+lines; [Node machine tests](tests/wasm-node/) inspect its state directly, including the independently
+authored [VM fixture](tests/fixtures/runtime/independent-image.json). The browser page shows only the Breakout game
 and its controls.
 
 Install each product separately:
@@ -78,13 +76,13 @@ Scanner, Parser, Semantic AST, High IR and Mid IR language work and can be built
 `compile()` returns Mid IR. The `facioc` entry requires `--target subleq`, then uses the `facio_subleq_backend`
 TargetBackend Port and a JSON ArtifactWriter Port that writes to `std::ostream`. Missing or unknown targets are
 rejected. The Language-only preset builds the real-source target-Port and ostream-writer tests without linking
-machine-spec, the SUBLEQ backend or JSON. These boundaries are described in the [architecture](architecture.md). The VM
+machine-spec, the SUBLEQ backend or JSON. These boundaries are described in the [architecture](docs/architecture.md). The VM
 owns bounded execution, input versions, immutable published frames, reset, halt and structured language traps through
 its three Runtime Ports.
 
 ## Configurable machine limits
 
-The shared [machine contract](../machine-spec/include/subleq/machine.hpp) provides `#ifndef` defaults. CMake exposes the
+The shared [machine contract](machine-spec/include/subleq/machine.hpp) provides `#ifndef` defaults. CMake exposes the
 same names as cache variables and sends them through the `subleq::machine_spec` INTERFACE target to every dependent
 translation unit. Configure Compiler and VM with the **same values** when they exchange images; a smaller VM can reject
 an otherwise valid image.
@@ -102,6 +100,12 @@ guest cells. CMake validates positive decimal values and their machine ranges; t
 non-CMake overrides. The max memory value controls the WASM CPU array at compile time. The import buffer limit is
 separate: an image whose encoded cells exceed it cannot be imported in one call even when its declared guest memory
 capacity is legal.
+
+The compiler has a separate, target-independent prerequisite traversal bound. Set
+`-DFACIO_MAX_PREREQUISITE_DEPTH=<positive integer>` when configuring a Compiler or Language build; the default is 128
+and CMake accepts values through 4096. It is passed as a preprocessor macro to Semantic AST analysis. The active
+index stack and source-edge storage reserve that capacity, and a request beyond it returns source-located
+`program_too_large`. This setting does not change the Program Image or VM limits.
 
 ## WASM and FacIO Breakout Showcase
 
@@ -134,15 +138,15 @@ entry and is not a standalone build product.
 
 ## GitHub workflows
 
-The [CI workflow](../.github/workflows/ci.yml) builds and runs Native tests, direct Node WASM tests and focused Ubuntu
+The [CI workflow](.github/workflows/ci.yml) builds and runs Native tests, direct Node WASM tests and focused Ubuntu
 26.04 Docker sanitizer checks with GCC 15 (`g++-15`). It does not run browser tests.
-The [publish workflow](../.github/workflows/publish.yml) builds the compiler and both WASM Runner variants, generates
+The [publish workflow](.github/workflows/publish.yml) builds the compiler and both WASM Runner variants, generates
 the example images, runs Node machine tests, then builds and tests only the Breakout page at the Vite and nested `dist`
 entries. After those checks pass, it uploads the small shipping `dist` as an artifact and publishes its contents to the
 orphan `showcase` branch. All supporting scripts, including the sanitizer Dockerfile, live
-under [test-scripts](../.github/workflows/test-scripts/).
+under [test-scripts](.github/workflows/test-scripts/).
 
-The sanitizer image contains [run-sanitizers.sh](../.github/workflows/test-scripts/run-sanitizers.sh) as its entry
+The sanitizer image contains [run-sanitizers.sh](.github/workflows/test-scripts/run-sanitizers.sh) as its entry
 point. CI and local runs use the same two commands; the repository is mounted read-only and CMake writes under `/tmp`
 inside the container. The root `.dockerignore` limits the build context to that script.
 
@@ -156,11 +160,4 @@ Runtime, machine contract, examples, tests and test scripts; publish follows com
 examples, showcase and test scripts. The generated `showcase` branch is excluded from both triggers. This workflow
 publishes a branch; public Pages hosting requires separate repository configuration.
 
-## Verification scope
-
-Use the Native, Language-only, direct Node WASM, and Breakout Playwright commands above for a current result. The
-independently constructed VM fixture runs in Native tiny-test and direct Node WASM tests. The configurable-limit checks
-build a custom VM and verify that its reported capacity matches the image it accepts. The sanitizer container runs
-focused Compiler and Runtime checks, not the entire CTest suite.
-See [WASM Runner](wasm-runner.md), [Consteval acceptance](consteval-acceptance.md), [Breakout](breakout.md),
-and [Fibonacci BDD](fibonacci-bdd.md) for their boundaries.
+[Test ownership](tests/README.md) maps examples to their Gherkin features and Native targets.

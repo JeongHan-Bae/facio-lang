@@ -150,8 +150,9 @@ void l2_short_circuit() {
 }
 
 void l3_overlap_priority() {
-    auto paths = load("input int i; input int j; input int divisor; output int data[2]; "
-                      "(data[i], data[j]) = (1, 1 / divisor);");
+    auto paths = load("struct Inputs { int i; int j; int divisor; }; "
+                      "input Inputs inputs; output int data[2]; "
+                      "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
     tt::expect(bool(paths), "L3 loads three paths");
     if (!paths) return;
     expect_trap(*paths, ref::Error::overlap, backend::OpExecutionError::target_overlap,
@@ -160,17 +161,19 @@ void l3_overlap_priority() {
 }
 
 void l4_atomicity() {
-    auto paths = load("output int x; output int y; int divisor; "
-                      "x = 1; (x,y) = (2, 1 / divisor);");
+    auto paths = load("struct Result { int x; int y; }; "
+                      "output Result result; int divisor; "
+                      "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
     tt::expect(bool(paths), "L4 loads three paths");
     if (!paths) return;
     expect_trap(*paths, ref::Error::divide_by_zero, backend::OpExecutionError::division_by_zero,
                 subleq::LanguageTrapReason::division_by_zero,
                 "L4 current assignment traps before commit");
-    const auto x = output_address(*paths, "x");
-    const auto y = output_address(*paths, "y");
-    tt::expect(x && y && paths->machine.memory()[*x] == 1 && paths->machine.memory()[*y] == 0 &&
-               paths->source.storage()[0].scalar == 1 && paths->operation.storage()[0].scalar == 1,
+    const auto result = output_address(*paths, "result");
+    tt::expect(result && paths->machine.memory()[*result] == 1 &&
+               paths->machine.memory()[*result + 1] == 0 &&
+               paths->source.storage()[0].fields[0].second.scalar == 1 &&
+               paths->operation.storage()[0].fields[0].second.scalar == 1,
                "L4 previous assignment remains and current assignment writes nothing");
 }
 

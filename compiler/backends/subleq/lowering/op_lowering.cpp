@@ -1,4 +1,5 @@
 #include "op_lowering.hpp"
+#include "../../../implementations/lowering/mid_verifier.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -110,6 +111,7 @@ private:
         out_.value_types.push_back(type);
         return o::ValueId{value_count_++};
     }
+
     o::PlaceId new_place(o::TypeId type) {
         out_.place_types.push_back(type);
         return o::PlaceId{place_count_++};
@@ -155,8 +157,7 @@ private:
             if (symbol.compile_time_only) continue;
             auto static_cells = symbol.static_cells;
             if (i < source_.constants.size() && source_.constants[i]) {
-                if (symbol.kind != h::SymbolKind::constant ||
-                    source_.constants[i]->type != symbol.type)
+                if (source_.constants[i]->type != symbol.type)
                     return fail<bool>(CompileError::invalid_semantic_ast);
                 std::vector<std::int32_t> cells;
                 auto status = flatten_constant(*source_.constants[i], source_, cells);
@@ -307,6 +308,8 @@ private:
                 return fail<o::ValueId>(CompileError::invalid_array_length);
             emit(o::ConstructArrayRepeat{result_id, o::TypeId{raw.type}, *element,
                 static_cast<std::uint32_t>(count.known_value)}, at);
+        } else {
+            return fail<o::ValueId>(CompileError::invalid_semantic_ast);
         }
         return o::ValueId{result_id.value};
     }
@@ -380,6 +383,21 @@ private:
                 emit(o::Commit{targets[i], prepared[i]}, statement.source);
             break;
         }
+        case m::Op::check_places: {
+            if (source.operand >= source_.place_checks.size())
+                return fail<bool>(CompileError::invalid_semantic_ast);
+            const auto& check = source_.place_checks[source.operand];
+            if (check.places.empty()) return fail<bool>(CompileError::invalid_semantic_ast);
+            std::vector<o::PlaceId> locations;
+            locations.reserve(check.places.size());
+            for (const auto id : check.places) {
+                auto located = place(id);
+                if (!located) return fail<bool>(located.error());
+                locations.push_back(*located);
+            }
+            emit(o::CheckDisjoint{std::move(locations), true}, source.origin);
+            break;
+        }
         case m::Op::call: {
             if (source.operand >= source_.typed.statements.size()) return fail<bool>(CompileError::invalid_semantic_ast);
             const auto* call = std::get_if<h::Call>(&source_.typed.statements[source.operand].node);
@@ -421,7 +439,11 @@ private:
 } // namespace
 
 OpLowering::Result OpLowering::lower(const m::Program& source) noexcept {
-    try { return Builder{source}.run(); }
+    try {
+        auto verified = implementations::MidVerifier::verify_export(source);
+        if (!verified) return jh::meta::unexpected{verified.error()};
+        return Builder{source}.run();
+    }
     catch (const std::bad_alloc&) { return jh::meta::unexpected{CompileError::out_of_memory}; }
     catch (...) { return jh::meta::unexpected{CompileError::internal_error}; }
 }

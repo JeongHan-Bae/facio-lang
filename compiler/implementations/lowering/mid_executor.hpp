@@ -128,6 +128,7 @@ private:
     [[nodiscard]] ValueResult read(const Location& location) const;
     [[nodiscard]] Status write(const Location& location, MidValue value);
     [[nodiscard]] Status execute_assignment(domain::typed_ir::StmtId id);
+    [[nodiscard]] Status check_places(std::uint32_t id, domain::SourceSpan origin);
     [[nodiscard]] Status enter_block(domain::typed_ir::BlockId id);
     [[nodiscard]] Status initialize_globals();
     [[nodiscard]] Status latch_inputs();

@@ -29,7 +29,11 @@ Outcome execute_compiled(const subleq::ProgramImage& image,
     if (!machine.load(image)) return {};
     if (!inputs.empty()) {
         subleq::runtime::FrameSnapshot snapshot;
-        for (const auto& [name, value] : inputs) snapshot.push_back({name, {value}});
+        if (inputs.size() == 2 && inputs[0].first == "x" && inputs[1].first == "y") {
+            snapshot.push_back({"operands", {inputs[0].second, inputs[1].second}});
+        } else {
+            for (const auto& [name, value] : inputs) snapshot.push_back({name, {value}});
+        }
         if (!machine.submit_inputs(snapshot)) return {};
     }
     for (int slice = 0; slice < 100; ++slice) {
@@ -57,7 +61,8 @@ Outcome execute(std::string_view source,
 }
 
 std::string arithmetic_source(std::string_view expression) {
-    return "input int x; input int y; output int result; result = " +
+    return "struct Operands { int x; int y; }; input Operands operands; "
+           "output int result; int x; int y; x = operands.x; y = operands.y; result = " +
            std::string(expression) + "; present();";
 }
 
@@ -82,7 +87,9 @@ void multiplication_boundaries() {
 
 void signed_comparisons() {
     const auto compare = [](std::string_view expression, subleq::Cell x, subleq::Cell y) {
-        const std::string source = "input int x; input int y; output int result; "
+        const std::string source = "struct Operands { int x; int y; }; "
+            "input Operands operands; output int result; int x; int y; "
+            "x = operands.x; y = operands.y; "
             "if (" + std::string(expression) + ") { result = 1; } else { result = 0; } present();";
         return execute(source, {{"x", x}, {"y", y}}).result;
     };
@@ -102,7 +109,9 @@ void all_signed_relations() {
     constexpr std::array<std::string_view, 6> operators =
         {"<", "<=", ">", ">=", "==", "!="};
     for (std::size_t relation = 0; relation < operators.size(); ++relation) {
-        const std::string source = "input int x; input int y; output int result; "
+        const std::string source = "struct Operands { int x; int y; }; "
+            "input Operands operands; output int result; int x; int y; "
+            "x = operands.x; y = operands.y; "
             "if (x " + std::string(operators[relation]) +
             " y) { result = 1; } else { result = 0; } present();";
         const auto image = subleq::tests::fixtures::compile_subleq(source);

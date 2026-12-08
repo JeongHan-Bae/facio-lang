@@ -21,6 +21,16 @@ public:
         auto valid = validate_sizes();
         if (!valid) return fail<m::Program>(valid.error());
         output_.constants.resize(output_.typed.symbols.size());
+        for (std::size_t i = 0; i < output_.typed.symbols.size(); ++i) {
+            const auto& symbol = output_.typed.symbols[i];
+            if (symbol.kind != h::SymbolKind::constant || !symbol.static_cells) continue;
+            std::size_t offset = 0;
+            auto decoded = static_constant(symbol.type, *symbol.static_cells, offset);
+            if (!decoded) return fail<m::Program>(decoded.error());
+            if (offset != symbol.static_cells->size())
+                return fail<m::Program>(CompileError::invalid_semantic_ast);
+            output_.constants[i] = std::move(*decoded);
+        }
         output_.value_flows.resize(output_.typed.values.size());
         for (std::size_t i = 0; i < output_.typed.values.size(); ++i) {
             const auto* binary = std::get_if<h::Binary>(&output_.typed.values[i].node);
@@ -65,6 +75,33 @@ private:
     m::Program output_;
     std::vector<Loop> loops_;
     bool compile_time_ = false;
+
+    Result<m::ConstantValue> static_constant(h::TypeId id,
+                                              const std::vector<std::int32_t>& cells,
+                                              std::size_t& offset,
+                                              std::uint32_t depth = 0) const {
+        if (id >= output_.typed.types.size() || depth > 512)
+            return fail<m::ConstantValue>(CompileError::invalid_semantic_ast);
+        const auto& type = output_.typed.types[id];
+        m::ConstantValue value{id};
+        if (type.kind == h::TypeKind::int32 || type.kind == h::TypeKind::boolean) {
+            if (offset >= cells.size()) return fail<m::ConstantValue>(CompileError::invalid_semantic_ast);
+            value.scalar = cells[offset++];
+        } else if (type.kind == h::TypeKind::array) {
+            for (std::uint32_t i = 0; i < type.length; ++i) {
+                auto element = static_constant(type.element, cells, offset, depth + 1);
+                if (!element) return element;
+                value.elements.push_back(std::move(*element));
+            }
+        } else {
+            for (const auto& field : type.fields) {
+                auto member = static_constant(field.type, cells, offset, depth + 1);
+                if (!member) return member;
+                value.fields.emplace_back(field.name, std::move(*member));
+            }
+        }
+        return value;
+    }
 
     [[nodiscard]] std::vector<m::Instruction>& code() {
         return compile_time_ ? output_.consteval_code : output_.code;

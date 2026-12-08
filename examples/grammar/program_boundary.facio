@@ -1,0 +1,18 @@
+struct Request {
+    bool enabled;
+    int values[2];
+};
+
+struct Frame {
+    bool ready;
+    int total;
+};
+
+input Request request;
+output Frame frame;
+
+frame.ready = request.enabled;
+present();
+
+frame.total = request.values[0] + request.values[1];
+present();

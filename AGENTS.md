@@ -7,8 +7,8 @@ Showcase as a complete browser example. `showcase/` is not language core. FacIO 
 Matrix2/FibPower examples, which run on Native and WASM. Describe validation by its actual scope. A default-start
 Breakout WIN replay, Web Host budget boundary, and final independent Consteval clause audit remain follow-up work.
 
-Use `docs/language-spec.md`, `docs/language-design.md`, `docs/architecture.md`, `docs/machine-abi.md`, and
-`docs/build.md` as the language, architecture, machine, and build contracts. `tmp/` is ignored local scratch material.
+Use `docs/language-spec.md`, `docs/language-design.md`, and `docs/architecture.md` for the language and compiler;
+`machine-spec/README.md` for the SUBLEQ ABI; and `BUILD.md` for builds. `tmp/` is ignored local scratch material.
 Do not commit it or use it as a normative source.
 
 ## Architecture
@@ -22,14 +22,21 @@ Do not commit it or use it as a normative source.
   lowering, machine layout, code generation, assembly, and four-stage composition helper; the JSON adapter owns its
   output encoding. Compiler and Runtime do not depend on each other's internals. Only the SUBLEQ backend and Runtime use
   the shared machine contract.
+- Normalize new FacIO syntax and its values in the language core before the TargetBackend Port. Unless an approved
+  requirement explicitly extends the semantics of public Mid IR, do not change its operation contract. Do not move
+  private syntax, template dependencies, or temporary IR into public Mid IR to avoid completing language-core
+  normalization; a backend must never interpret them as source syntax. Every public operation must have explicit
+  semantics for each consumer. Zero initialization must become complete typed values before export.
 - `facio::compiler::compile()` returns language Mid IR or a source error and never selects a backend. In `facioc`,
   `main` maps the explicit target string to an enum with `jh::meta::lookup_map`, then composes the backend and writer in
   that enum branch. Reject missing and unknown targets; do not implicitly select SUBLEQ.
 - STL and JH-Toolkit form the Foundation Layer and may enter core contracts. Keep other third-party libraries in the
   implementations or platform adapters that need them; do not expose their proprietary types through public contracts.
-- Evaluate lightweight data contracts with JH-Toolkit's `jh::pod::pod_like`, not an assumed traditional POD definition.
-  Verify required types with static assertions. Initialize zero values explicitly with `{}` at use sites rather than
-  changing semantics to silence an analyzer.
+- For an aggregate intended to remain trivial, initialize either none of its members or all of them, both in member
+  declarations and at construction sites. With no explicit member initializers, each member follows its own default
+  initialization. Never provide a partial member initializer list. When a known zero value is required,
+  value-initialize the whole object with `{}` at the use site. Verify types that must
+  satisfy JH-Toolkit's `jh::pod::pod_like` with static assertions; do not change type semantics to silence an analyzer.
 - Preserve source semantics in AST. Perform analysis, optimization, and lowering in IR, with explicit input, output, and
   error contracts at each stage.
 - Before changing `consteval`, constant expressions, or aggregate constants, read the
@@ -40,6 +47,11 @@ Do not commit it or use it as a normative source.
   AST, High IR, or Consteval IR interpretation or put compile-time function bodies into Runtime images. Semantic
   Analysis may evaluate simple constants needed to construct types. Update the architecture document and stage-boundary
   tests when changing the composition root.
+- Before changing templates, read the mandatory
+  [private template prerequisite protocol](docs/architecture.md#private-template-prerequisite-protocol). The
+  Dependent Graph is metadata, not another IR or evaluator. Use prerequisite-only private Mid IR with the existing
+  MidExecutor, select one candidate, then complete concrete High IR before producing public Mid IR. Keep all dependent
+  nodes and candidate-specific metadata out of the TargetBackend Port.
 - Runtime executes only SUBLEQ. Its ProgramLoader, Executor, and HostExchange Ports separate load/reset,
   execution/state, and host interaction. Native and WASM compose the same Machine through these Ports. Preserve signed
   32-bit Cells, modulo-2^32 wraparound, complete instruction fetch before writes, dynamic address checks, versioned
@@ -48,15 +60,15 @@ Do not commit it or use it as a normative source.
   translation unit; each TDD executable has one test entry. Do not restore a Runtime static library, split Machine into
   CPP files, or add `inline` mechanically for multiple translation units. WASM Guest Memory uses JH-Toolkit
   `runtime_arr<uint32_t, pmr>` bound to fixed storage; Load, Run, and Reset must not grow or relocate it.
-  Follow [WASM Runner](docs/wasm-runner.md) for capacity, lifetime, and Debug/Release builds. Keep measurements only in
-  the [repository benchmark](docs/benchmark.md) and [example benchmark](examples/docs/benchmark.md).
+  Follow [WASM Runner](runtime/README.md) for capacity, lifetime, and Debug/Release builds. Keep measurements only in
+  the [repository benchmark](tests/perf/README.md) and [example benchmark](examples/docs/benchmark.md).
 - Generate the delivered Breakout JSON with the real compiler. Small handwritten Program Images are acceptable for
   isolated Runtime tests.
 
 ## Development workflow
 
 - When a design or safety concern is raised, identify the underlying invariant and inspect the relevant call chain
-  before editing. Check the applicable formal contract in `docs/`, record the concrete deviation, and verify the
+  before editing. Check the applicable formal contract in its owning directory, record the concrete deviation, and verify the
   correction.
 - For a known Runner architecture mismatch, complete the change first, then validate the resulting compile commands,
   machine behavior, and browser result. An audit of the old design does not validate the replacement.
@@ -91,6 +103,12 @@ Do not commit it or use it as a normative source.
   that only the selected branch can be read.
 - Use JH-Toolkit tiny-test for unit and composed tests. Keep independent semantics in independent cases; do not abort an
   entire suite at its first failure with `assert`.
+- Write red-green TDD expectations from the language contract. A valid FacIO program must be asserted to compile and
+  execute correctly; an invalid program must be asserted to produce its actual required diagnostic. Never make a valid
+  case green by expecting `unsupported_feature`, adding an intentional source rejection, or weakening the assertion.
+  Keep an unmet valid case red while implementing its behavior step by step, and update the checklist only after the
+  contractual result passes. Do not invent labels such as "Protective Gate" to recast unfinished behavior, a failing
+  test, or an incorrect result as an architectural decision. Report the observed result and unmet contract plainly.
 - Configure local builds through CMake Presets, with separate Compiler and Runtime builds. Claim a build or test passed
   only after its actual target exists and ran.
 - The `showcase/` Web Host uses TypeScript and React. Use Playwright only for Breakout page interaction at Vite and

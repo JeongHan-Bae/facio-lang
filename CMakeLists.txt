@@ -49,6 +49,30 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
         subleq::runtime jh::test::jh-tiny-test)
     add_test(NAME op-machine-native COMMAND subleq-op-machine-native)
 
+    add_executable(subleq-check-places-composed tests/tdd/composed/check_places_backend.cpp)
+    target_include_directories(subleq-check-places-composed PRIVATE compiler)
+    target_link_libraries(subleq-check-places-composed PRIVATE
+        facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
+    add_test(NAME check-places-composed COMMAND subleq-check-places-composed)
+
+    add_executable(facio-into-native-composed tests/tdd/composed/into_backend.cpp)
+    target_include_directories(facio-into-native-composed PRIVATE compiler)
+    target_link_libraries(facio-into-native-composed PRIVATE
+        facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
+    add_test(NAME into-native-composed COMMAND facio-into-native-composed)
+
+    add_executable(facio-declaration-order-native tests/tdd/composed/declaration_order_native.cpp)
+    target_include_directories(facio-declaration-order-native PRIVATE compiler)
+    target_link_libraries(facio-declaration-order-native PRIVATE
+        facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
+    add_test(NAME declaration-order-native COMMAND facio-declaration-order-native)
+
+    add_executable(facio-template-record-composed tests/tdd/composed/template_record_backend.cpp)
+    target_include_directories(facio-template-record-composed PRIVATE compiler)
+    target_link_libraries(facio-template-record-composed PRIVATE
+        facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
+    add_test(NAME template-record-composed COMMAND facio-template-record-composed)
+
     add_executable(subleq-mid-machine-composed tests/tdd/composed/lowering_stage_matrix.cpp)
     target_include_directories(subleq-mid-machine-composed PRIVATE compiler tests)
     target_compile_definitions(subleq-mid-machine-composed PRIVATE SUBLEQ_STAGE_TO_NATIVE=1)
@@ -82,6 +106,24 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
     target_link_libraries(subleq-consteval-machine PRIVATE
         facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
     add_test(NAME consteval-machine COMMAND subleq-consteval-machine)
+
+    set(program_boundary_image "${CMAKE_BINARY_DIR}/program-boundary.subleq.json")
+    add_custom_command(
+        OUTPUT "${program_boundary_image}"
+        COMMAND $<TARGET_FILE:facioc> --target subleq
+                "${CMAKE_SOURCE_DIR}/examples/grammar/program_boundary.facio"
+                -o "${program_boundary_image}"
+        DEPENDS facioc "${CMAKE_SOURCE_DIR}/examples/grammar/program_boundary.facio"
+        VERBATIM)
+    add_custom_target(facio_program_boundary_image DEPENDS "${program_boundary_image}")
+    add_executable(facio-program-boundary-native
+        tests/tdd/composed/program_boundary_native.cpp)
+    add_dependencies(facio-program-boundary-native facio_program_boundary_image)
+    target_compile_definitions(facio-program-boundary-native PRIVATE
+        PROGRAM_BOUNDARY_IMAGE="${program_boundary_image}")
+    target_link_libraries(facio-program-boundary-native PRIVATE
+        subleq::runtime subleq_runtime_json_adapter jh::test::jh-tiny-test)
+    add_test(NAME program-boundary-native COMMAND facio-program-boundary-native)
 
     set(sqrt_table_image "${CMAKE_BINARY_DIR}/consteval-sqrt-table.subleq.json")
     add_custom_command(
@@ -135,6 +177,57 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
     target_link_libraries(subleq-aggregate-bdd PRIVATE
         subleq::runtime subleq_runtime_json_adapter jh::test::jh-simple-cucumber)
     add_test(NAME aggregate-bdd COMMAND subleq-aggregate-bdd)
+    set(template_procedure_image "${CMAKE_BINARY_DIR}/template-procedure.subleq.json")
+    add_custom_command(
+        OUTPUT "${template_procedure_image}"
+        COMMAND $<TARGET_FILE:facioc> --target subleq
+                "${CMAKE_SOURCE_DIR}/tests/bdd/template_procedure/two_instances.facio"
+                -o "${template_procedure_image}"
+        DEPENDS facioc "${CMAKE_SOURCE_DIR}/tests/bdd/template_procedure/two_instances.facio"
+        VERBATIM)
+    add_custom_target(facio_template_procedure_image DEPENDS "${template_procedure_image}")
+    add_executable(facio-template-procedure-bdd
+        tests/bdd/template_procedure/native_main.cpp)
+    add_dependencies(facio-template-procedure-bdd facio_template_procedure_image)
+    target_compile_definitions(facio-template-procedure-bdd PRIVATE
+        TEMPLATE_PROCEDURE_IMAGE="${template_procedure_image}"
+        TEMPLATE_PROCEDURE_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/template_procedure/template_procedure.feature")
+    target_link_libraries(facio-template-procedure-bdd PRIVATE
+        facio::language subleq::runtime subleq_runtime_json_adapter
+        jh::test::jh-simple-cucumber)
+    add_test(NAME template-procedure-bdd COMMAND facio-template-procedure-bdd)
+    set(template_function_image "${CMAKE_BINARY_DIR}/template-function.subleq.json")
+    add_custom_command(
+        OUTPUT "${template_function_image}"
+        COMMAND $<TARGET_FILE:facioc> --target subleq
+                "${CMAKE_SOURCE_DIR}/examples/grammar/constrained_consteval_function.facio"
+                -o "${template_function_image}"
+        DEPENDS facioc
+            "${CMAKE_SOURCE_DIR}/examples/grammar/constrained_consteval_function.facio"
+        VERBATIM)
+    add_custom_target(facio_template_function_image DEPENDS "${template_function_image}")
+    set(aggregate_template_image "${CMAKE_BINARY_DIR}/aggregate-template.subleq.json")
+    add_custom_command(
+        OUTPUT "${aggregate_template_image}"
+        COMMAND $<TARGET_FILE:facioc> --target subleq
+                "${CMAKE_SOURCE_DIR}/examples/grammar/aggregate_template.facio"
+                -o "${aggregate_template_image}"
+        DEPENDS facioc
+            "${CMAKE_SOURCE_DIR}/examples/grammar/aggregate_template.facio"
+        VERBATIM)
+    add_custom_target(facio_aggregate_template_image DEPENDS "${aggregate_template_image}")
+    add_executable(facio-template-function-bdd
+        tests/bdd/template_function/native_main.cpp)
+    add_dependencies(facio-template-function-bdd
+        facio_template_function_image facio_aggregate_template_image)
+    target_compile_definitions(facio-template-function-bdd PRIVATE
+        TEMPLATE_FUNCTION_IMAGE="${template_function_image}"
+        AGGREGATE_TEMPLATE_IMAGE="${aggregate_template_image}"
+        TEMPLATE_FUNCTION_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/template_function/template_function.feature")
+    target_link_libraries(facio-template-function-bdd PRIVATE
+        subleq::runtime subleq_runtime_json_adapter
+        jh::test::jh-simple-cucumber)
+    add_test(NAME template-function-bdd COMMAND facio-template-function-bdd)
     add_executable(subleq-procedure-boundaries tests/tdd/composed/procedure_boundaries.cpp)
     target_link_libraries(subleq-procedure-boundaries PRIVATE
         facio::subleq_backend subleq::runtime jh::test::jh-tiny-test)
@@ -297,6 +390,11 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
     add_executable(subleq-control-protocol-snapshot
         tests/tdd/composed/control_protocol_snapshot.cpp)
     target_link_libraries(subleq-control-protocol-snapshot PRIVATE
+        subleq::runtime subleq_runtime_json_adapter nlohmann_json::nlohmann_json)
+
+    add_executable(subleq-compiled-native-snapshot
+        tests/tdd/composed/compiled_native_snapshot.cpp)
+    target_link_libraries(subleq-compiled-native-snapshot PRIVATE
         subleq::runtime subleq_runtime_json_adapter nlohmann_json::nlohmann_json)
 
     set(counter_example_images)

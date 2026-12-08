@@ -1,14 +1,10 @@
 # Minimal control-flow example
 
-This minimal FacIO program publishes one frame and then halts. It is a compiler/VM smoke example rather than a counter
-implementation.
+[`minimal.facio`](minimal.facio) publishes one frame and halts. After building the compiler and VM as described in the
+[build guide](../../BUILD.md#native-products), run:
 
 ```sh
-cmake --preset compiler-only
-cmake --build --preset compiler-only
-cmake --preset runtime-only
-cmake --build --preset runtime-only
-./build-compiler/compiler/facioc examples/counter/minimal.facio -o build-compiler/minimal.subleq.json
+./build-compiler/compiler/facioc --target subleq examples/counter/minimal.facio -o build-compiler/minimal.subleq.json
 ./build-runtime/runtime/subleq-vm build-compiler/minimal.subleq.json
 ```
 
