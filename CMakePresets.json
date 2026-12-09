@@ -17,6 +17,17 @@
       }
     },
     {
+      "name": "native-release",
+      "displayName": "Native optimized",
+      "inherits": "native",
+      "binaryDir": "${sourceDir}/build-native-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps/native-release"
+      }
+    },
+    {
       "name": "compiler-only",
       "inherits": "native",
       "binaryDir": "${sourceDir}/build-compiler",
@@ -46,6 +57,7 @@
   ],
   "buildPresets": [
     { "name": "native", "configurePreset": "native" },
+    { "name": "native-release", "configurePreset": "native-release" },
     { "name": "compiler-only", "configurePreset": "compiler-only" },
     { "name": "language-only", "configurePreset": "language-only" },
     { "name": "runtime-only", "configurePreset": "runtime-only" }

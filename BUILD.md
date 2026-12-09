@@ -15,8 +15,8 @@ The repository does **not** fetch every dependency library through CMake. Each e
 | Cucumber Messages                                                     | Transitive CPM acquisition by Gherkin                         | `v34.2.0` with upstream digest `073f951ce615149a1532185fbae013ad908a918e` |
 | React, React DOM, TypeScript, Vite, Playwright and other Web packages | `npm ci --prefix showcase`                                    | Exact dependency tree in tracked `showcase/package-lock.json`             |
 
-The CMake presets place their fetched sources under `.deps/` (Native, Compiler-only, Language-only and Runtime-only use
-separate subdirectories); the WASM build script uses `.deps/wasm`. The root `.gitignore` excludes `/.deps/`, and no file
+The CMake presets place their fetched sources under `.deps/` (Native Debug, Native Release, Compiler-only,
+Language-only and Runtime-only use separate build directories); the WASM build script uses `.deps/wasm`. The root `.gitignore` excludes `/.deps/`, and no file
 inside it is tracked. The `language-only` preset fetches JH-Toolkit but does not configure nlohmann_json or the SUBLEQ
 backend. A populated cache can be used with `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`; a fresh configuration needs network
 access to acquire the CMake-managed sources.
@@ -70,6 +70,20 @@ cmake --preset native
 cmake --build --preset native
 ctest --test-dir build-native --output-on-failure
 ```
+
+For an optimized Native build of the same targets, use the separate Release preset:
+
+```sh
+cmake --preset native-release
+cmake --build --preset native-release --parallel 4
+ctest --test-dir build-native-release --output-on-failure
+```
+
+The Release preset exports `build-native-release/compile_commands.json` so the effective flags for the VM and the
+BDD executables that compile the header-only Machine can be checked. It uses an isolated `.deps/native-release` build
+directory and applies one Release policy to JH-Toolkit and FacIO Native targets. CMake supplies `-O3`; the project adds
+`-ftree-vectorize`, `-funroll-loops` and `-fno-omit-frame-pointer`, with `-march=native` when supported. The `native`
+preset remains the Debug build.
 
 Flex/Bison generate scanner and parser files only in the build tree. The separate `facio_language` target contains
 Scanner, Parser, Semantic AST, High IR and Mid IR language work and can be built without the SUBLEQ backend. Public
@@ -153,6 +167,14 @@ inside the container. The root `.dockerignore` limits the build context to that 
 ```sh
 docker build --file .github/workflows/test-scripts/sanitizers.Dockerfile --tag facio-sanitizers .
 docker run --rm --mount "type=bind,src=$PWD,dst=/workspace,readonly" facio-sanitizers
+```
+
+If `.deps/` already contains the pinned sources and `.deps/linux/cpm` contains the Cucumber cache, an offline local run
+can mount that cache at the script's dependency directory:
+
+```sh
+docker run --rm --mount "type=bind,src=$PWD,dst=/workspace,readonly" \
+  --mount "type=bind,src=$PWD/.deps/linux,dst=/tmp/facio-deps" facio-sanitizers
 ```
 
 Both workflows run for a newly created branch and manual dispatch. Pushes use path filters: CI follows compiler,

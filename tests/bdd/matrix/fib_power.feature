@@ -1,4 +1,4 @@
-Feature: Fibonacci from typed FibPower and binary matrix exponentiation
+Feature: Fibonacci from typed FibPower and highest-bit fast doubling
   The four published words are signed Int32, least-significant first.
 
   Scenario Outline: Fixed Fibonacci and custom-seed results on one compiled image
@@ -49,12 +49,18 @@ Feature: Fibonacci from typed FibPower and binary matrix exponentiation
 
   Scenario: Independent iterative BigInt covers full U128 custom seeds
     Given the suite loads the compiler-generated FibPower JSON image
-    When the Python iterative BigInt oracle runs 15 default and custom U128 cases
+    When Python supplies 15 independent iterative BigInt expectations for the loaded Native image
     Then both the complete FibPower pair and Fibonacci output agree modulo 2^128
 
-  Scenario: A one-instruction budget resumes without changing publication
+  Scenario: Fast doubling of n 3 resumes without changing publication
     Given the suite loads the compiler-generated FibPower JSON image
-    When n 3 runs once with large budgets and once with single-instruction budgets
+    When mode 0 n 3 left 0 right 0 runs with large and single-instruction budgets
+    Then both runs have identical output, memory, PC, cycles, and event order
+    And no budget return publishes a partial frame
+
+  Scenario: Production square feeds production multiply across a one-instruction budget
+    Given the suite loads the compiler-generated FibPower JSON image
+    When mode 1 n 0 left 2 right 1 runs with large and single-instruction budgets
     Then both runs have identical output, memory, PC, cycles, and event order
     And no budget return publishes a partial frame
 

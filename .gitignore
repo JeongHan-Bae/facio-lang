@@ -8,6 +8,8 @@
 /CMakeFiles/
 /CMakeCache.txt
 /compile_commands.json
+__pycache__/
+*.pyc
 
 # Editor and operating system files
 /.idea/

@@ -14,7 +14,7 @@ that image through the runtime JSON adapter. The Gherkin feature carries fixed e
 | [`grammar/constrained_consteval_function.facio`](../examples/grammar/constrained_consteval_function.facio)                                                                                       | [`template_function.feature`](bdd/template_function/template_function.feature)                                                                                  | `template-function-bdd` |
 | [`grammar/aggregate_template.facio`](../examples/grammar/aggregate_template.facio)                                                                                                               | [`template_function.feature`](bdd/template_function/template_function.feature)                                                                                  | `template-function-bdd` |
 | [`grammar/math_review.facio`](../examples/grammar/math_review.facio), [`breakout_sketch.facio`](../examples/grammar/breakout_sketch.facio)                                                         | [`grammar.feature`](bdd/grammar/grammar.feature)                                                                                                                | `grammar-examples-bdd` |
-| [`matrix/u128.facio`](../examples/matrix/u128.facio)                                                                                                                                               | [`u128.feature`](bdd/matrix/u128.feature), including 39 independent Python BigInt vectors over the same JSON image                                              | `u128-bdd`             |
+| [`matrix/u128.facio`](../examples/matrix/u128.facio)                                                                                                                                               | [`u128.feature`](bdd/matrix/u128.feature), including 57 independent Python BigInt vectors over the same JSON image                                              | `u128-bdd`             |
 | [`matrix/matrix2.facio`](../examples/matrix/matrix2.facio)                                                                                                                                         | [`matrix2.feature`](bdd/matrix/matrix2.feature), including 12 independent BigInt matrix products                                                                | `matrix2-bdd`          |
 | [`matrix/fib_power.facio`](../examples/matrix/fib_power.facio)                                                                                                                                     | [`fib_power.feature`](bdd/matrix/fib_power.feature), including two-field products, iterative BigInt, general Matrix2 cross-checks and single-instruction resume | `fib-power-bdd`        |
 
@@ -24,19 +24,23 @@ Matrix2/FibPower examples under `examples/matrix/`.
 
 ## Native BigInt Oracle process boundary
 
-The U128, Matrix2 and FibPower BDD drivers share [`oracle_process.hpp`](bdd/matrix/oracle_process.hpp). It uses
+The U128, Matrix2 and FibPower BDD drivers share [`oracle_process.hpp`](bdd/matrix/oracle_process.hpp). Each Python
+script calculates its complete independent expected-vector set in one process and writes one temporary row file. The
+Native BDD loads the compiler-produced image once, then resets and submits each request through that Machine; it
+compares every complete published frame and removes the row file on all exits. No per-case Program Image rewrite or
+Native VM process launch is needed. The shared adapter uses
 JH-Toolkit's [
 `jh::sync::ipc::process_launcher`](https://github.com/JeongHan-Bae/JH-Toolkit/blob/1.4.1-dev/include/jh/synchronous/ipc/process_launcher.h)
 with a compile-time Python executable name. The helper starts Python, immediately waits, and states the BDD rule as
 `outcome && outcome.value() == 0`: the Oracle must exit normally with code zero. Launch failure, abnormal termination
 and a normal nonzero exit have distinct messages. The Toolkit owns platform-specific process handling; BDD owns the pass
 condition. CTest runs those drivers from the interpreter's directory because the launcher resolves its executable
-relative to the current directory. CMake passes absolute paths for the Oracle script, compiled JSON image and Native VM;
-each is a separate `start(args)` element. This working-directory choice is a path-binding cost of the Toolkit API,
-configured once in CMake.
+relative to the current directory. CMake passes the Oracle script and temporary row path as separate absolute
+`start(args)` elements. The row filenames contain spaces to verify argument boundaries. This working-directory choice
+is a path-binding cost of the Toolkit API, configured once in CMake.
 
-The Fibonacci BigInt scenario also runs from a build directory containing spaces. The red test launches a Python fixture
-that exits normally with code `1`; the associated Gherkin scenario fails and reports `Python BigInt Oracle exit code 1`.
+The red test launches a Python fixture that exits normally with code `1`; the associated Gherkin scenario fails and
+reports `Python BigInt Oracle exit code 1`.
 `oracle-exit-red` passes only when both the BDD failure and that exit-code text are observed.
 
 The [Matrix2/FibPower Node WASM test](wasm-node/cross-runtime.test.mjs) loads the exact compiler-produced JSON

@@ -113,10 +113,10 @@ public:
     }
 
     void python_oracle(cucumber::StepContext& context) {
-        const auto process = matrix_bdd::run_python_oracle(
-            MATRIX2_ORACLE_SCRIPT, MATRIX2_PROGRAM_IMAGE, MATRIX2_NATIVE_VM);
-        suite_.oracle_passed = process.passed();
-        context.expect(suite_.oracle_passed, process.message());
+        const auto checked = matrix_bdd::check_python_oracle(
+            suite_.machine, MATRIX2_ORACLE_SCRIPT, MATRIX2_ORACLE_ROWS, 33, 16, 12);
+        suite_.oracle_passed = checked.passed;
+        context.expect(suite_.oracle_passed, checked.message);
     }
 
     void oracle_result(cucumber::StepContext& context) const {
@@ -130,7 +130,7 @@ using Definition = cucumber::StepDefinition<
     cucumber::Given<"the suite loads the compiler-generated Matrix2 JSON image", &Steps::compiled>,
     cucumber::When<"each matrix case runs after reset", &Steps::cases>,
     cucumber::Then<"each case publishes exactly one complete 16-word matrix and halts", &Steps::results>,
-    cucumber::When<"the Python BigInt oracle runs 12 directed and seeded Matrix2 cases", &Steps::python_oracle>,
+    cucumber::When<"Python supplies 12 independent BigInt matrices for the loaded Native image", &Steps::python_oracle>,
     cucumber::Then<"all sixteen output words equal the independent matrix product", &Steps::oracle_result>
 >;
 } // namespace matrix2_bdd

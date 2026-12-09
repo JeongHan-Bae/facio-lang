@@ -12,6 +12,17 @@ option(SUBLEQ_WASM_RUNNER_RELEASE "Enable the optimized single-TU WASM Runner" O
 
 include(CTest)
 include(GNUInstallDirs)
+
+if(NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release" AND
+   CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("-march=native" FACIO_HAS_MARCH_NATIVE)
+    if(FACIO_HAS_MARCH_NATIVE)
+        add_compile_options(-march=native)
+    endif()
+    add_compile_options(-ftree-vectorize -funroll-loops -fno-omit-frame-pointer)
+endif()
+
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(machine-spec)
@@ -306,26 +317,26 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
     if(WIN32)
         string(REGEX REPLACE "\\.[Ee][Xx][Ee]$" "" facio_python_name "${facio_python_name}")
     endif()
-    add_dependencies(facio-u128-bdd facio_u128_image subleq-vm)
+    add_dependencies(facio-u128-bdd facio_u128_image)
     target_compile_definitions(facio-u128-bdd PRIVATE
         U128_PROGRAM_IMAGE="${u128_image}"
         U128_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/u128.feature"
         U128_ORACLE_SCRIPT="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/u128_bigint_oracle.py"
-        ORACLE_PYTHON_NAME="${facio_python_name}"
-        U128_NATIVE_VM="$<TARGET_FILE:subleq-vm>")
+        U128_ORACLE_ROWS="${CMAKE_BINARY_DIR}/u128 oracle rows.txt"
+        ORACLE_PYTHON_NAME="${facio_python_name}")
     target_link_libraries(facio-u128-bdd PRIVATE
         subleq::runtime subleq_runtime_json_adapter jh::test::jh-simple-cucumber)
     add_test(NAME u128-bdd COMMAND facio-u128-bdd)
     set_tests_properties(u128-bdd PROPERTIES WORKING_DIRECTORY "${facio_python_directory}")
 
     add_executable(facio-u128-oracle-red-bdd tests/bdd/matrix/native_main.cpp)
-    add_dependencies(facio-u128-oracle-red-bdd facio_u128_image subleq-vm)
+    add_dependencies(facio-u128-oracle-red-bdd facio_u128_image)
     target_compile_definitions(facio-u128-oracle-red-bdd PRIVATE
         U128_PROGRAM_IMAGE="${u128_image}"
         U128_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/u128.feature"
         U128_ORACLE_SCRIPT="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/oracle_exit_one.py"
-        ORACLE_PYTHON_NAME="${facio_python_name}"
-        U128_NATIVE_VM="$<TARGET_FILE:subleq-vm>")
+        U128_ORACLE_ROWS="${CMAKE_BINARY_DIR}/u128 red oracle rows.txt"
+        ORACLE_PYTHON_NAME="${facio_python_name}")
     target_link_libraries(facio-u128-oracle-red-bdd PRIVATE
         subleq::runtime subleq_runtime_json_adapter jh::test::jh-simple-cucumber)
     add_test(NAME oracle-exit-red
@@ -343,13 +354,13 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
         VERBATIM)
     add_custom_target(facio_matrix2_image DEPENDS "${matrix2_image}")
     add_executable(facio-matrix2-bdd tests/bdd/matrix/matrix2_main.cpp)
-    add_dependencies(facio-matrix2-bdd facio_matrix2_image subleq-vm)
+    add_dependencies(facio-matrix2-bdd facio_matrix2_image)
     target_compile_definitions(facio-matrix2-bdd PRIVATE
         MATRIX2_PROGRAM_IMAGE="${matrix2_image}"
         MATRIX2_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/matrix2.feature"
         MATRIX2_ORACLE_SCRIPT="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/matrix2_bigint_oracle.py"
-        ORACLE_PYTHON_NAME="${facio_python_name}"
-        MATRIX2_NATIVE_VM="$<TARGET_FILE:subleq-vm>")
+        MATRIX2_ORACLE_ROWS="${CMAKE_BINARY_DIR}/matrix2 oracle rows.txt"
+        ORACLE_PYTHON_NAME="${facio_python_name}")
     target_link_libraries(facio-matrix2-bdd PRIVATE
         subleq::runtime subleq_runtime_json_adapter jh::test::jh-simple-cucumber)
     add_test(NAME matrix2-bdd COMMAND facio-matrix2-bdd)
@@ -364,14 +375,14 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
         VERBATIM)
     add_custom_target(facio_fib_power_image DEPENDS "${fib_power_image}")
     add_executable(facio-fib-power-bdd tests/bdd/matrix/fib_power_main.cpp)
-    add_dependencies(facio-fib-power-bdd facio_fib_power_image facio_matrix2_image subleq-vm)
+    add_dependencies(facio-fib-power-bdd facio_fib_power_image facio_matrix2_image)
     target_compile_definitions(facio-fib-power-bdd PRIVATE
         FIB_POWER_PROGRAM_IMAGE="${fib_power_image}"
         MATRIX2_PROGRAM_IMAGE="${matrix2_image}"
         FIB_POWER_FEATURE="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/fib_power.feature"
         FIB_POWER_ORACLE_SCRIPT="${CMAKE_SOURCE_DIR}/tests/bdd/matrix/fib_power_bigint_oracle.py"
-        ORACLE_PYTHON_NAME="${facio_python_name}"
-        FIB_POWER_NATIVE_VM="$<TARGET_FILE:subleq-vm>")
+        FIB_POWER_ORACLE_ROWS="${CMAKE_BINARY_DIR}/fib power oracle rows.txt"
+        ORACLE_PYTHON_NAME="${facio_python_name}")
     target_link_libraries(facio-fib-power-bdd PRIVATE
         subleq::runtime subleq_runtime_json_adapter jh::test::jh-simple-cucumber)
     add_test(NAME fib-power-bdd COMMAND facio-fib-power-bdd)
@@ -385,6 +396,10 @@ if(BUILD_TESTING AND SUBLEQ_BUILD_COMPILER AND FACIO_BUILD_SUBLEQ_BACKEND AND
         FIB_POWER_PROGRAM_IMAGE="${fib_power_image}")
     target_link_libraries(facio-matrix-native-snapshot PRIVATE
         subleq::runtime subleq_runtime_json_adapter nlohmann_json::nlohmann_json)
+
+    add_executable(facio-fib-power-perf tests/perf/fib_power_native.cpp)
+    target_link_libraries(facio-fib-power-perf PRIVATE
+        subleq::runtime subleq_runtime_json_adapter)
 
 
     add_executable(subleq-control-protocol-snapshot

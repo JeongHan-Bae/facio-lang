@@ -60,6 +60,42 @@ times.
 
 ## Matrix and Fibonacci examples
 
-The current Native scenario-cycle and JSON/image-size table is
-in [examples/docs/benchmark.md](../../examples/docs/benchmark.md). The same scenarios have equal Guest cycles, full frames,
-PC, status and memory on Release WASM in the Node comparison.
+The same-machine baseline and optimized Native scenario-cycle, U128 boundary and JSON/image-size measurements are in
+[examples/docs/benchmark.md](../../examples/docs/benchmark.md). Both source versions were built with the same Clang
+20.1.8 toolchain and effective `-O3`, `-march=native`,
+`-ftree-vectorize`, `-funroll-loops` and `-fno-omit-frame-pointer` flags for both VM and BDD translation units. All numbers below are individual local
+observations, not performance thresholds. The [benchmark entry](fib_power_native.cpp) loads one compiler image, submits
+the same fixed requests for either build and separates image parse, Machine load and execution time. It does not include
+Python Oracle work in its run timer.
+
+| Same-request phase | Baseline Release | Optimized Release |
+| --- | ---: | ---: |
+| FibPower JSON read and parse, once | 18,275 µs | 7,455 µs |
+| Machine load for default n=187 | 58 µs | 17 µs |
+| Default n=187, 500,000-instruction budget, VM run | 125,814 µs | 1,588 µs |
+| Default n=3, 500,000-instruction budget, VM run | 23,387 µs | 26 µs |
+| Default n=3, single-instruction budget, VM run | 57,298 µs | 56 µs |
+| Q²×Q, 500,000-instruction budget, VM run | 23,447 µs | 41 µs |
+| Q²×Q, single-instruction budget, VM run | 56,525 µs | 92 µs |
+
+The single-instruction n=3 requests returned on budget exhaustion 15,953,451 times for the baseline image and 15,634
+times for the optimized image. Q²×Q returned 15,955,230 and 25,818 times respectively. Within each image, normal and
+single-instruction budgets finished with the same Guest cycles. The baseline's n=187 request took 76,445,632 Guest
+cycles; the optimized request took 1,022,331. These are whole-request counts, not isolated multiplication timing.
+
+The former independent 15-case Python adapter rewrote a complete JSON image and launched a Native VM for every case.
+On the optimized image, that standalone adapter took 0.18 seconds in one local run. The current Native BDD launches
+Python once to generate all expected rows, reuses one loaded Machine for every request, and removes the temporary rows
+after comparison. In one warm isolated local Release run, the current `u128-bdd`, `matrix2-bdd`, and `fib-power-bdd`
+tests took 0.04, 0.04, and 0.06 seconds respectively; the matching Debug run took 0.14, 0.39, and 0.59 seconds. The
+same optimized FibPower image took 0.22 seconds in the earlier warm Release BDD
+before batching. These are observed suite costs, including process startup and test setup, rather than isolated VM
+execution timings.
+
+Before Oracle batching, a warm isolated local `fib-power-bdd` run took 2.45 seconds on the earlier image and 0.22
+seconds on the optimized image; the optimized test had an additional small-input budget scenario. Those are historical
+suite observations, not an identical-workload algorithm ratio. The remote Debug CI result is not used to calculate a
+Release speedup.
+
+The [Node cross-runtime comparison](../wasm-node/cross-runtime.test.mjs) is the separate semantic equality gate for the
+new image; it is not a wall-time benchmark.

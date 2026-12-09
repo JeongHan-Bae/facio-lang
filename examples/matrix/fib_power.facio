@@ -35,7 +35,6 @@ FibPower second_power;
 U128 add_result;
 U128 sub_result;
 U128 mul_result;
-U128 shift_result;
 U128 final_value;
 U128 initial0;
 U128 initial1;
@@ -44,7 +43,6 @@ U128 second_term;
 int carry;
 int borrow;
 int word_result;
-int half_result;
 
 procedure add_word(int x, int y) {
     int incoming = carry;
@@ -101,60 +99,60 @@ procedure sub_u128(U128 x, U128 y) {
     sub_result = U128 { w0: r0, w1: r1, w2: r2, w3: r3 };
 }
 
-procedure shift_left(U128 value) {
-    int c0 = 0;
-    int c1 = 0;
-    int c2 = 0;
-    if (value.w0 < 0) { c0 = 1; }
-    if (value.w1 < 0) { c1 = 1; }
-    if (value.w2 < 0) { c2 = 1; }
-    shift_result = U128 {
-        w0: value.w0 * 2,
-        w1: value.w1 * 2 + c0,
-        w2: value.w2 * 2 + c1,
-        w3: value.w3 * 2 + c2
-    };
-}
-
-procedure half_word(int value) {
-    if (value >= 0) {
-        half_result = value / 2;
-    } else {
-        half_result = value / 2 + -2147483648;
-        if (value % 2 != 0) { half_result -= 1; }
-    }
-}
-
-procedure shift_right(U128 value) {
-    int r0;
-    int r1;
-    int r2;
-    int r3;
-    half_word(value.w0); r0 = half_result;
-    half_word(value.w1); r1 = half_result;
-    half_word(value.w2); r2 = half_result;
-    half_word(value.w3); r3 = half_result;
-    if (value.w1 % 2 != 0) { r0 += -2147483648; }
-    if (value.w2 % 2 != 0) { r1 += -2147483648; }
-    if (value.w3 % 2 != 0) { r2 += -2147483648; }
-    shift_result = U128 { w0: r0, w1: r1, w2: r2, w3: r3 };
-}
 
 procedure mul_u128(U128 x, U128 y) {
-    U128 multiplicand = x;
-    U128 multiplier = y;
     U128 accumulator;
-    int bit = 0;
-    while (bit < 128) {
-        if (multiplier.w0 % 2 != 0) {
-            add_u128(accumulator, multiplicand);
-            accumulator = add_result;
+    bool active = false;
+    int word_index = 3;
+    if ((x.w0 == 0 && x.w1 == 0 && x.w2 == 0 && x.w3 == 0) ||
+        (y.w0 == 0 && y.w1 == 0 && y.w2 == 0 && y.w3 == 0)) {
+        mul_result = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
+        return;
+    }
+    if (y.w0 == 1 && y.w1 == 0 && y.w2 == 0 && y.w3 == 0) {
+        mul_result = x;
+        return;
+    }
+    if (x.w0 == 1 && x.w1 == 0 && x.w2 == 0 && x.w3 == 0) {
+        mul_result = y;
+        return;
+    }
+
+    while (word_index >= 0) {
+        int word = 0;
+        int bit = 0;
+        if (word_index == 3) {
+            word = y.w3;
+        } else if (word_index == 2) {
+            word = y.w2;
+        } else if (word_index == 1) {
+            word = y.w1;
+        } else {
+            word = y.w0;
         }
-        shift_left(multiplicand);
-        multiplicand = shift_result;
-        shift_right(multiplier);
-        multiplier = shift_result;
-        bit += 1;
+        if (!active && word == 0) {
+            word_index -= 1;
+            continue;
+        }
+        while (bit < 32) {
+            bool set = word < 0;
+            if (active) {
+                add_u128(accumulator, accumulator);
+                accumulator = add_result;
+            }
+            if (set) {
+                if (active) {
+                    add_u128(accumulator, x);
+                    accumulator = add_result;
+                } else {
+                    accumulator = x;
+                    active = true;
+                }
+            }
+            word += word;
+            bit += 1;
+        }
+        word_index -= 1;
     }
     mul_result = accumulator;
 }
@@ -204,24 +202,30 @@ procedure fib_power(int exponent) {
     U128 zero = U128 { w0: 0, w1: 0, w2: 0, w3: 0 };
     U128 one = U128 { w0: 1, w1: 0, w2: 0, w3: 0 };
     FibPower identity = FibPower { current: zero, previous: one };
-    FibPower base = FibPower { current: one, previous: zero };
-    FibPower result = identity;
-    bool active = false;
-    int remaining = exponent;
-    while (remaining > 0) {
-        if (remaining % 2 != 0) {
-            if (!active) {
-                result = base;
-                active = true;
-            } else {
-                fib_multiply(result, base);
-                result = fib_result;
-            }
-        }
-        remaining = remaining / 2;
-        if (remaining > 0) {
-            fib_square(base);
-            base = square_result;
+    FibPower result = FibPower { current: one, previous: zero };
+    FibPower squared;
+    int highest = 1;
+    int remaining = 0;
+    if (exponent == 0) {
+        power_result = identity;
+        return;
+    }
+    while (highest <= exponent / 2) {
+        highest += highest;
+    }
+    remaining = exponent - highest;
+    while (highest > 1) {
+        highest = highest / 2;
+        fib_square(result);
+        squared = square_result;
+        if (remaining >= highest) {
+            U128 next;
+            add_u128(squared.current, squared.previous);
+            next = add_result;
+            result = FibPower { current: next, previous: squared.current };
+            remaining -= highest;
+        } else {
+            result = squared;
         }
     }
     power_result = result;
@@ -250,10 +254,12 @@ initial1 = U128 { w0: 1, w1: 0, w2: 0, w3: 0 };
 if (request.use_custom != 0) {
     initial0 = request.init0;
     initial1 = request.init1;
+    mul_u128(power_result.current, initial1); first_term = mul_result;
+    mul_u128(power_result.previous, initial0); second_term = mul_result;
+    add_u128(first_term, second_term); final_value = add_result;
+} else {
+    final_value = power_result.current;
 }
-mul_u128(power_result.current, initial1); first_term = mul_result;
-mul_u128(power_result.previous, initial0); second_term = mul_result;
-add_u128(first_term, second_term); final_value = add_result;
 response.out = final_value;
 response.power = power_result;
 present();

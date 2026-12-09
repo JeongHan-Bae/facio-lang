@@ -19,5 +19,5 @@ Feature: FacIO four-word arithmetic runs as a compiled SUBLEQ image
 
   Scenario: Independent BigInt checks the same compiled U128 image
     Given the suite loads the compiler-generated U128 JSON image
-    When the Python BigInt oracle runs 39 boundary and seeded vectors on Native SUBLEQ
+    When Python supplies 57 independent BigInt vectors for the loaded Native image
     Then every arithmetic result equals the independent modulo 2^128 result

@@ -124,10 +124,10 @@ public:
     }
 
     void python_oracle(cucumber::StepContext& context) {
-        const auto process = run_python_oracle(
-            U128_ORACLE_SCRIPT, U128_PROGRAM_IMAGE, U128_NATIVE_VM);
-        suite_.oracle_passed = process.passed();
-        context.expect(suite_.oracle_passed, process.message());
+        const auto checked = check_python_oracle(
+            suite_.machine, U128_ORACLE_SCRIPT, U128_ORACLE_ROWS, 9, 4, 57);
+        suite_.oracle_passed = checked.passed;
+        context.expect(suite_.oracle_passed, checked.message);
     }
 
     void oracle_result(cucumber::StepContext& context) const {
@@ -142,7 +142,7 @@ using Definition = cucumber::StepDefinition<
     cucumber::When<"each feature vector is submitted after a VM reset", &Steps::vectors>,
     cucumber::Then<"every vector publishes its four expected words exactly once", &Steps::outputs>,
     cucumber::Then<"every vector reaches halt after that publication", &Steps::halted>,
-    cucumber::When<"the Python BigInt oracle runs 39 boundary and seeded vectors on Native SUBLEQ", &Steps::python_oracle>,
+    cucumber::When<"Python supplies 57 independent BigInt vectors for the loaded Native image", &Steps::python_oracle>,
     cucumber::Then<"every arithmetic result equals the independent modulo 2^128 result", &Steps::oracle_result>
 >;
 } // namespace matrix_bdd

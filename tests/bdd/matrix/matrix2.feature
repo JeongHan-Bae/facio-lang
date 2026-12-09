@@ -17,5 +17,5 @@ Feature: General Matrix2 multiplication on a compiled FacIO image
 
   Scenario: Independent BigInt checks large and random matrices
     Given the suite loads the compiler-generated Matrix2 JSON image
-    When the Python BigInt oracle runs 12 directed and seeded Matrix2 cases
+    When Python supplies 12 independent BigInt matrices for the loaded Native image
     Then all sixteen output words equal the independent matrix product

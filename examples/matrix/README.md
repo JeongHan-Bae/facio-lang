@@ -14,10 +14,10 @@ an alias mode, then publishes one complete matrix response. FibPower uses one re
 words, then publishes one response containing the Fibonacci value and the two-field power.
 
 Four signed Int32 words represent a value modulo \(2^{128}\), least significant word first. Addition and subtraction
-propagate across all four words. Multiplication uses 128 bit-serial rounds, discards high bits and snapshots its
-by-value operands. The [U128 Gherkin feature](../../tests/bdd/matrix/u128.feature) checks fixed carry, borrow, sign-bit and
-truncation results; its independent Python BigInt sidecar checks 39 directed and fixed-seed cases on the
-compiler-produced image.
+propagate across all four words. Multiplication scans the multiplier from its highest nonzero bit, discards high bits
+and snapshots its by-value operands. The [U128 Gherkin feature](../../tests/bdd/matrix/u128.feature) checks fixed carry,
+borrow, sign-bit and truncation results; its independent Python BigInt sidecar supplies 57 boundary and fixed-seed
+expectations for the compiler-produced image.
 
 `Matrix2` is a four-field named record of U128 values. `multiply_matrix(x, y)` computes the standard ordered product
 \(xy\) with exactly eight calls to `mul_u128` and four calls to `add_u128`. Each product is copied immediately from the
@@ -29,10 +29,10 @@ nonsymmetric \(AB\) and \(BA\), left/right aliasing and in-place square. For \(A
 and 17.
 
 The separate [Matrix2 Python BigInt oracle](../../tests/bdd/matrix/matrix2_bigint_oracle.py) evaluates 12 directed and
-fixed-seed matrices, including high-word overflow and all alias modes. It edits only temporary copies of the
-compiler-generated JSON Program Image, invokes the actual Native VM, and compares all 16 published signed words with a
-Python-integer matrix product modulo \(2^{128}\). The Gherkin feature remains the source of fixed reviewed expectations;
-no second expected-value JSON is stored.
+fixed-seed matrices, including high-word overflow and all alias modes. Python writes the complete expected vector set
+once; the Native BDD resets one Machine loaded from the compiler-generated Program Image and compares all 16 published
+signed words with the Python-integer matrix product modulo \(2^{128}\). The temporary expected-value rows are removed
+after the suite. The Gherkin feature remains the source of fixed reviewed expectations.
 
 `FibPower` is a distinct named record containing **only** `(current, previous)`. Its matrix value is
 \(\begin{pmatrix}b+c&b\\b&c\end{pmatrix}\), where `next = current + previous` is a temporary when needed. The delivered
@@ -53,9 +53,27 @@ general matrix's upper-left field from the two stored values. It also supplies c
 \(Q^{93}Q^{94}=Q^{187}\), comparing all 16 general Matrix2 Cells against the reconstructed specialized result. Its 18
 Fibonacci examples cover powers-of-two neighbors, the `186/187` four-word boundary, custom scalar seeds `3/7`, single
 publication and negative-exponent trap. The independent iterative Python BigInt oracle checks 15 cases, including full
-U128 custom seeds, against both published fields and the final Fibonacci output. A one-instruction budget at `n=3`
-executes both a specialized square and a specialized product, then reproduces the large-budget frame, full memory, PC,
-machine step count and exact `present` → `halt` event sequence without partial publication.
+U128 custom seeds, against both published fields and the final Fibonacci output.
+
+The production `fib_power` computes powers from the highest set exponent bit. It starts at `Q` for a positive exponent,
+calls the production `fib_square` for each remaining bit, and turns an odd doubled power `(s,t)` into `(s+t,s)`.
+Exponent zero returns the two-field identity `(0,1)`. The U128 multiplication used by all three single-file matrix
+examples scans multiplier words from `w3` to `w0`, advances each word through Int32 wraparound, and updates the
+accumulator by `2r + bit × multiplicand` modulo `2^128`. Zero and one operands return complete four-word values.
+For the default Fibonacci seed, the final result is already `power.current`; custom seeds retain the two U128 products
+and addition.
+
+The one-instruction budget test now has two requests. Mode 0 with `n=3` executes the highest-bit doubling path and
+returns `Q^3`. Mode 1 with left exponent 2 and right exponent 1 executes a production `fib_square` to obtain `Q^2`,
+then passes that value to production `fib_multiply` in the same execution. Both requests compare a single-instruction
+run with a large-budget run over the complete frame, memory, PC, cycles and `frame_ready → halted` events.
+The second request has a source-mapped production path: [mode 1 dispatch](fib_power.facio#L240) calls
+`fib_power(2)` and saves its result as `first_power`; inside that call the [square step](fib_power.facio#L219)
+passes `Q` to `fib_square`, then the [completed power](fib_power.facio#L231) is copied to `first_power`.
+The dispatch next computes `fib_power(1)` and calls [production `fib_multiply`](fib_power.facio#L242) with
+`first_power=Q²` and `second_power=Q`. The single compiled run has no reset or `present()` between those calls;
+the [only publication](fib_power.facio#L265) follows the final result assignment. The BDD submits exactly that
+request and compares its large- and single-instruction executions.
 
 The `response` root contains `out` as four signed Int32 words, least significant first, followed by `power` as two
 four-word values: `current` and `previous`. The frame publishes all twelve Cells together. `next` is neither stored in

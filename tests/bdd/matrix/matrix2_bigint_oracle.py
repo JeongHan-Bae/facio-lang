@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 # Test and verification fixture for the compiler-generated Matrix2 image.
-"""Reference 2x2 integer matrix arithmetic against a real Native SUBLEQ image."""
+"""Independent 2x2 integer matrix expectations for the Native BDD adapter."""
 
-import json
 import random
-import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from u128_bigint_oracle import MASK, words
@@ -22,39 +18,9 @@ def reference(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[int, ...]:
             (c * f + d * h) & MASK)
 
 
-def run_case(base: dict, vm: Path, path: Path,
-             left: tuple[int, ...], right: tuple[int, ...],
-             alias: int) -> tuple[int, ...]:
-    image = base["image"].copy()
-    address = base["exports"]["request"]["address"]
-    for matrix in (left, right):
-        for entry, value in enumerate(matrix):
-            for word_index, word in enumerate(words(value)):
-                image[address + entry * 4 + word_index] = word
-        address += 16
-    image[address] = alias
-    artifact = dict(base)
-    artifact["image"] = image
-    path.write_text(json.dumps(artifact), encoding="utf-8")
-    completed = subprocess.run([str(vm), str(path)], capture_output=True,
-                               text=True, check=False, timeout=120)
-    if completed.returncode != 0:
-        raise RuntimeError(f"VM failed for a={left}, b={right}, alias={alias}: "
-                           f"{completed.stdout}\n{completed.stderr}")
-    found = re.findall(r"^OUTPUT response=\[([^\]]+)\]$", completed.stdout, re.MULTILINE)
-    if len(found) != 1:
-        raise RuntimeError(f"missing one complete matrix publication: {completed.stdout}")
-    result = tuple(int(word) for word in found[0].split(","))
-    if len(result) != 16:
-        raise RuntimeError(f"matrix publication has {len(result)} words")
-    return result
-
-
 def main() -> int:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: matrix2_bigint_oracle.py IMAGE VM")
-    base = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    vm = Path(sys.argv[2]).resolve()
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: matrix2_bigint_oracle.py OUTPUT_ROWS")
     identity = (1, 0, 0, 1)
     zero = (0, 0, 0, 0)
     asymmetric_a = (1, 2, 2, 3)
@@ -73,20 +39,23 @@ def main() -> int:
     for alias in (0, 1, 2, 0):
         cases.append((tuple(seeded.getrandbits(128) for _ in range(4)),
                       tuple(seeded.getrandbits(128) for _ in range(4)), alias))
-    with tempfile.TemporaryDirectory(prefix="facio-matrix2-oracle-") as directory:
-        path = Path(directory) / "case.subleq.json"
-        for index, (left, right, alias) in enumerate(cases):
-            actual = run_case(base, vm, path, left, right, alias)
-            target = tuple(word for entry in reference(left, right) for word in words(entry))
-            if actual != target:
-                raise AssertionError(f"case {index}: actual={actual}, expected={target}")
-    print(f"PASS: {len(cases)} Matrix2 products on Native SUBLEQ")
+    rows = (
+        (tuple(word for value in left for word in words(value)) +
+         tuple(word for value in right for word in words(value)) +
+         (alias,) +
+         tuple(word for value in reference(left, right) for word in words(value)))
+        for left, right, alias in cases
+    )
+    Path(sys.argv[1]).write_text(
+        "\n".join(" ".join(map(str, row)) for row in rows) + "\n",
+        encoding="utf-8")
+    print(f"PASS: generated {len(cases)} independent Matrix2 expectations")
     return 0
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         raise SystemExit(1) from error

@@ -146,9 +146,10 @@ struct BudgetTrace {
 };
 
 std::optional<BudgetTrace> run_budget(const subleq::ProgramImage& image,
-                                      std::uint32_t budget, Cell n) {
+                                      std::uint32_t budget,
+                                      const subleq::runtime::FrameSnapshot& request) {
     subleq::runtime::Machine machine;
-    if (!machine.load(image) || !machine.submit_inputs(fib_inputs(n, 0, 0, 0, 0)))
+    if (!machine.load(image) || !machine.submit_inputs(request))
         return std::nullopt;
     BudgetTrace trace;
     for (std::size_t call = 0; call < 50'000'000; ++call) {
@@ -390,10 +391,10 @@ public:
     }
 
     void python_oracle(cucumber::StepContext& context) {
-        const auto process = matrix_bdd::run_python_oracle(
-            FIB_POWER_ORACLE_SCRIPT, FIB_POWER_PROGRAM_IMAGE, FIB_POWER_NATIVE_VM);
-        suite_.oracle_passed = process.passed();
-        context.expect(suite_.oracle_passed, process.message());
+        const auto checked = matrix_bdd::check_python_oracle(
+            suite_.machine, FIB_POWER_ORACLE_SCRIPT, FIB_POWER_ORACLE_ROWS, 13, 12, 15);
+        suite_.oracle_passed = checked.passed;
+        context.expect(suite_.oracle_passed, checked.message);
     }
 
     void oracle_result(cucumber::StepContext& context) const {
@@ -401,9 +402,20 @@ public:
                        "Fibonacci and complete two-field powers agree modulo 2^128");
     }
 
-    void budgets(cucumber::StepContext& context) {
-        suite_.whole_budget = run_budget(suite_.image, 500'000, 3);
-        suite_.single_budget = run_budget(suite_.image, 1, 3);
+    void budgets(std::int64_t mode, std::int64_t n,
+                 std::int64_t left, std::int64_t right,
+                 cucumber::StepContext& context) {
+        if (mode < 0 || mode > 2 || n < 0 || left < 0 || right < 0 ||
+            n > std::numeric_limits<Cell>::max() ||
+            left > std::numeric_limits<Cell>::max() ||
+            right > std::numeric_limits<Cell>::max()) {
+            context.expect(false, "budget request is within the defined input range");
+            return;
+        }
+        const auto request = fib_inputs(static_cast<Cell>(n), static_cast<Cell>(mode),
+                                        static_cast<Cell>(left), static_cast<Cell>(right), 0);
+        suite_.whole_budget = run_budget(suite_.image, 500'000, request);
+        suite_.single_budget = run_budget(suite_.image, 1, request);
         context.expect(suite_.whole_budget && suite_.single_budget,
                        "both bounded Native runs reach halt");
     }
@@ -415,11 +427,16 @@ public:
             subleq::runtime::Status::frame_ready,
             subleq::runtime::Status::halted
         };
+        const subleq::runtime::FrameSnapshot expected_frame{{
+            "response", {2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0}
+        }};
         context.expect(whole && single && whole->events == expected_events &&
                        single->events == expected_events &&
+                       whole->frame == expected_frame &&
+                       single->frame == expected_frame &&
                        whole->frame == single->frame && whole->memory == single->memory &&
                        whole->pc == single->pc && whole->cycles == single->cycles,
-                       "n=3 publishes exactly once, halts, and preserves the complete machine result");
+                       "the request publishes Q cubed once and preserves the complete machine result");
     }
 
     void no_partial(cucumber::StepContext& context) const {
@@ -440,9 +457,9 @@ using Definition = cucumber::StepDefinition<
     cucumber::Then<"the source's explicit trap occurs before any publication", &Steps::trapped>,
     cucumber::When<"these legal powers run through the specialized and general paths", &Steps::special_cases>,
     cucumber::Then<"every specialized pair equals the feature and general matrix product", &Steps::special_results>,
-    cucumber::When<"the Python iterative BigInt oracle runs 15 default and custom U128 cases", &Steps::python_oracle>,
+    cucumber::When<"Python supplies 15 independent iterative BigInt expectations for the loaded Native image", &Steps::python_oracle>,
     cucumber::Then<"both the complete FibPower pair and Fibonacci output agree modulo 2^128", &Steps::oracle_result>,
-    cucumber::When<"n 3 runs once with large budgets and once with single-instruction budgets", &Steps::budgets>,
+    cucumber::When<"mode <int> n <int> left <int> right <int> runs with large and single-instruction budgets", &Steps::budgets>,
     cucumber::Then<"both runs have identical output, memory, PC, cycles, and event order", &Steps::same_budget_result>,
     cucumber::Then<"no budget return publishes a partial frame", &Steps::no_partial>,
     cucumber::When<"these complete Q powers run through specialized and general Matrix2", &Steps::boundary_product>,
