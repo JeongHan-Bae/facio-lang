@@ -32,6 +32,7 @@ constexpr auto keyword_tokens = std::to_array<std::pair<std::string_view, domain
     {"if", domain::TokenKind::if_kw},
     {"else", domain::TokenKind::else_kw},
     {"while", domain::TokenKind::while_kw},
+    {"for", domain::TokenKind::for_kw},
     {"return", domain::TokenKind::return_kw},
     {"break", domain::TokenKind::break_kw},
     {"continue", domain::TokenKind::continue_kw},

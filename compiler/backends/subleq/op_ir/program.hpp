@@ -56,7 +56,8 @@ enum class BinaryOp : std::uint8_t {
 struct Scalar { ValueId out; TypeId type; std::int32_t value; };
 struct Read { ValueId out; PlaceId place; };
 struct Unary { ValueId out; UnaryOp op; ValueId operand; };
-struct Binary { ValueId out; BinaryOp op; ValueId left; ValueId right; };
+struct Binary { ValueId out; BinaryOp op; ValueId left; ValueId right;
+                bool divisor_nonzero; };
 struct ConstructRecord { ValueId out; TypeId type; std::vector<std::pair<std::string, ValueId>> fields; };
 struct ConstructArrayList { ValueId out; TypeId type; std::vector<ValueId> elements; };
 struct ConstructArrayRepeat { ValueId out; TypeId type; ValueId element; std::uint32_t count; };
@@ -74,7 +75,10 @@ struct InitSymbol { SymbolId symbol; std::optional<ValueId> value; };
 struct BranchFalse { ValueId condition; std::uint32_t target; };
 struct BranchTrue { ValueId condition; std::uint32_t target; };
 struct Jump { std::uint32_t target; };
-struct Call { ProcedureId procedure; std::vector<ValueId> arguments; };
+struct SnapshotArgument { ValueId value; };
+struct BorrowArgument { PlaceId source; };
+using CallArgument = std::variant<SnapshotArgument, BorrowArgument>;
+struct Call { ProcedureId procedure; std::vector<CallArgument> bindings; };
 struct Return {};
 struct Halt {};
 struct Trap {};
@@ -99,6 +103,10 @@ struct Effect {
     bool may_not_terminate = false;
 };
 struct Operation { Node node; Effect effect; SourceSiteId site; };
+struct SourceProcedure {
+    std::optional<ProcedureId> source_id;
+    std::string source_name;
+};
 struct Program {
     std::vector<Type> types;
     std::vector<Symbol> symbols;
@@ -108,6 +116,7 @@ struct Program {
     std::vector<TypeId> place_types;
     std::vector<std::uint32_t> procedure_entry;
     std::vector<std::vector<SymbolId>> procedure_parameters;
+    std::vector<SourceProcedure> source_procedures;
     std::uint32_t entry = 0;
     std::uint32_t value_count = 0;
     std::uint32_t place_count = 0;

@@ -4,6 +4,7 @@
 #include <jh/meta>
 
 #include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,11 +28,16 @@ using MidValue = domain::mid_ir::ConstantValue;
 struct MidSnapshot {
     std::vector<std::pair<std::string, MidValue>> outputs;
 };
+struct MidSourceFrame {
+    std::optional<domain::typed_ir::ProcedureId> procedure;
+    domain::SourceSpan call_origin;
+};
 struct MidTrapInfo {
     MidExecutionError reason;
     domain::SourceSpan source;
     std::optional<domain::SourceSpan> conflicting_target_a;
     std::optional<domain::SourceSpan> conflicting_target_b;
+    std::vector<MidSourceFrame> call_chain;
 };
 struct MidConstevalFailure {
     MidExecutionError reason;
@@ -82,18 +88,26 @@ public:
     [[nodiscard]] const std::vector<MidValue>& storage() const noexcept { return storage_; }
     [[nodiscard]] const MidSnapshot& last_snapshot() const noexcept { return snapshot_; }
     [[nodiscard]] std::uint32_t pc() const noexcept { return pc_; }
+    [[nodiscard]] std::size_t active_call_depth() const noexcept {
+        return halted_ ? 0 : calls_.size();
+    }
     [[nodiscard]] const std::optional<MidTrapInfo>& last_trap() const noexcept { return trap_; }
 
 private:
     struct PathStep { std::string field; std::int32_t index = -1; bool is_index = false; };
     struct Location { domain::typed_ir::SymbolId root; std::vector<PathStep> path; };
-    struct CallFrame { std::uint32_t return_pc; };
+    struct CallFrame {
+        std::uint32_t return_pc;
+        domain::typed_ir::ProcedureId callee;
+        domain::SourceSpan call_origin;
+    };
     enum class StepOutcome : std::uint8_t {
         running, halted, presented, yielded, waiting_input, returned_value,
     };
 
     domain::mid_ir::Program program_;
     std::vector<MidValue> storage_;
+    std::vector<std::optional<Location>> borrowed_formals_;
     std::vector<MidValue> pending_inputs_;
     std::vector<CallFrame> calls_;
     std::vector<std::uint32_t> consteval_calls_;
@@ -125,11 +139,13 @@ private:
     [[nodiscard]] ValueResult logical_value(domain::typed_ir::ExprId id,
                                             const domain::typed_ir::Binary& binary);
     [[nodiscard]] LocationResult locate(domain::typed_ir::PlaceId id);
+    [[nodiscard]] const MidValue* at(const Location& location) const;
     [[nodiscard]] ValueResult read(const Location& location) const;
     [[nodiscard]] Status write(const Location& location, MidValue value);
     [[nodiscard]] Status execute_assignment(domain::typed_ir::StmtId id);
     [[nodiscard]] Status check_places(std::uint32_t id, domain::SourceSpan origin);
-    [[nodiscard]] Status enter_block(domain::typed_ir::BlockId id);
+    [[nodiscard]] Status enter_block(domain::typed_ir::BlockId id,
+                                     std::optional<domain::scope::ScopeId> scope);
     [[nodiscard]] Status initialize_globals();
     [[nodiscard]] Status latch_inputs();
     [[nodiscard]] RunResult run_once(std::uint64_t instruction_budget) noexcept;

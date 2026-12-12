@@ -98,7 +98,7 @@ test('two Node WASM instances isolate linear memory, state and input versions', 
   assert.deepEqual(frame(a, image), [{ name: 'answer', values: [1] }]);
 });
 
-test('four instruction-budget schedules preserve all L8 event stops', async () => {
+test('four instruction-budget schedules preserve all language event stops', async () => {
   const image = imageFrom('showcase/public/input-versions.subleq.json');
   const execute = async (schedule) => {
     const vm = await createVm();
@@ -128,7 +128,7 @@ test('four instruction-budget schedules preserve all L8 event stops', async () =
         assert.equal(submitInputs(vm, image, { direction: [4] }), 0);
       else if (status === 8) return stops;
     }
-    throw new Error('L8 execution did not halt');
+    throw new Error('budgeted execution did not halt');
   };
   const whole = await execute('whole');
   for (const schedule of ['single', 'random', 'cuts'])

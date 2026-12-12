@@ -1,10 +1,6 @@
 #define TINY_TEST_MAIN
 #include <jh/test/tiny_test/tiny_test.hpp>
-#include "adapters/flex_bison/flex_scanner.hpp"
-#include "adapters/flex_bison/bison_parser.hpp"
-#include "implementations/semantic_ast/builder.hpp"
-#include "implementations/ir_generation/generator.hpp"
-#include "implementations/lowering/mid_lowering.hpp"
+#include <facio/compiler/compiler.hpp>
 #include "backends/subleq/lowering/op_lowering.hpp"
 #include "backends/subleq/lowering/op_verifier.hpp"
 #include "backends/subleq/lowering/op_executor.hpp"
@@ -19,16 +15,7 @@ namespace tt = jh::test::tiny_test;
 namespace o = facio::compiler::backends::subleq_target::op_ir;
 
 std::optional<o::Program> lower(std::string_view text) {
-    const std::string source(text);
-    auto tokens = facio::compiler::adapters::FlexScanner::scan(source);
-    if (!tokens) return std::nullopt;
-    auto parsed = facio::compiler::adapters::BisonParser{}.parse(*tokens);
-    if (!parsed) return std::nullopt;
-    auto typed = facio::compiler::implementations::SemanticAstBuilder{}.build(std::move(*parsed));
-    if (!typed) return std::nullopt;
-    auto high = facio::compiler::implementations::HighIrGenerator{}.generate(*typed);
-    if (!high) return std::nullopt;
-    auto middle = facio::compiler::implementations::MidLowering{}.lower(std::move(*high));
+    auto middle = facio::compiler::compile(text);
     if (!middle) return std::nullopt;
     auto operations = facio::compiler::backends::subleq_target::OpLowering{}.lower(*middle);
     if (!operations) return std::nullopt;
@@ -170,8 +157,9 @@ void executable_control_and_trap() {
 }
 
 void arithmetic_operator_ir() {
-    auto program = lower("int x; x = 2 * 3; x = 8 / 2; x = 8 % 3; "
-                         "x = -x; if (!x) { x = 1; }");
+    auto program = lower("input int sample; output int x; "
+                         "x = sample * 3; x = sample / 2; x = sample % 3; "
+                         "x = -sample; if (!sample) { x = 1; } present();");
     tt::expect(bool(program), "five source operator forms reach OpIR");
     if (!program) return;
     bool multiply = false, divide = false, modulo = false;
@@ -179,8 +167,8 @@ void arithmetic_operator_ir() {
     for (const auto& operation : program->operations) {
         if (const auto* binary = std::get_if<o::Binary>(&operation.node)) {
             multiply |= binary->op == o::BinaryOp::multiply;
-            divide |= binary->op == o::BinaryOp::divide && operation.effect.may_trap;
-            modulo |= binary->op == o::BinaryOp::modulo && operation.effect.may_trap;
+            divide |= binary->op == o::BinaryOp::divide;
+            modulo |= binary->op == o::BinaryOp::modulo;
         }
         if (const auto* unary = std::get_if<o::Unary>(&operation.node)) {
             negate |= unary->op == o::UnaryOp::negate;
@@ -188,7 +176,7 @@ void arithmetic_operator_ir() {
         }
     }
     tt::expect(multiply && divide && modulo && negate && logical_not,
-               "OpIR preserves arithmetic and unary semantics with divide/modulo trap effects");
+               "OpIR preserves dynamic arithmetic after public constant folding");
 }
 
 void verifier_rejects_weak_trap_effect() {

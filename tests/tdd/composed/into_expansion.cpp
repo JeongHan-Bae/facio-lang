@@ -8,6 +8,7 @@
 #include "implementations/lowering/mid_lowering.hpp"
 #include "implementations/lowering/into_expander.hpp"
 #include "implementations/lowering/mid_executor.hpp"
+#include "implementations/lowering/mid_call_binding_planner.hpp"
 #include "implementations/lowering/mid_verifier.hpp"
 
 #include <string_view>
@@ -75,6 +76,9 @@ void output_copy_preserves_value_and_publication() {
     auto verified = impl::MidVerifier::verify(*expanded);
     tt::expect(bool(verified), "normalized output call passes Mid IR verification");
     if (!verified) return;
+    auto bindings = impl::MidCallBindingPlanner::normalize(*expanded);
+    tt::expect(bool(bindings), "stage-constructed Mid IR receives final call bindings");
+    if (!bindings) return;
     auto machine = impl::MidExecutor::load(std::move(*expanded));
     tt::expect(bool(machine), "MidExecutor loads the output call");
     if (!machine) return;

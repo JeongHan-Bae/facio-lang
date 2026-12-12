@@ -21,15 +21,7 @@ __pycache__/
 /showcase/dist/
 /showcase/.shipping.*/
 /showcase/public/wasm/
-/showcase/public/host-binding.subleq.json
-/showcase/public/trap-diagnostic.subleq.json
-/showcase/public/input-versions.subleq.json
-/showcase/public/breakout.subleq.json
-/showcase/public/consteval-sqrt-table.subleq.json
-/showcase/public/aggregate-copy.subleq.json
-/showcase/public/u128.subleq.json
-/showcase/public/matrix2.subleq.json
-/showcase/public/fib-power.subleq.json
+/showcase/public/*.subleq.json
 /showcase/src/runtime/generated/subleq-vm.js
 /showcase/test-results/
 /showcase/playwright-report/

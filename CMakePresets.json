@@ -41,7 +41,7 @@
       "inherits": "compiler-only",
       "binaryDir": "${sourceDir}/build-language",
       "cacheVariables": {
-        "FACIO_BUILD_SUBLEQ_BACKEND": "OFF",
+        "FACIO_BUILD_CLI": "OFF",
         "FETCHCONTENT_BASE_DIR": "${sourceDir}/.deps/language"
       }
     },

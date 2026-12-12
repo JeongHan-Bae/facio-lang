@@ -58,7 +58,7 @@ jobs:
       - name: Test WASM machine directly in Node
         run: npm --prefix showcase run test:vm
       - name: Test Showcase input scheduling in Node
-        run: npm --prefix showcase run test:input
+        run: npm --prefix showcase run test:node
       - name: Install showcase dependencies and Chromium
         run: |
           npm ci --prefix showcase

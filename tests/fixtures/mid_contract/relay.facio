@@ -1,0 +1,19 @@
+input int sample;
+output int seen;
+int g;
+
+procedure sink(const int v, into int dst) {
+    dst = 9;
+    seen = v;
+}
+
+procedure relay(const int x) {
+    sink(x, g);
+}
+
+g = sample;
+relay(g);
+present();
+seen = g;
+present();
+halt();

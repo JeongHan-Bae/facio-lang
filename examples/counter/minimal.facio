@@ -1,3 +1,0 @@
-// Minimal FacIO program for compiler and VM smoke tests.
-present();
-halt();

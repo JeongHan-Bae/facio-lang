@@ -1,0 +1,5 @@
+input int sample;
+output int result;
+result = 9 % [2, 1 / sample][0];
+present();
+halt();

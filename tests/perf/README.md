@@ -15,10 +15,12 @@ happened to agree; the ABI does not require this.
 | Runtime binary square root                       |             253,552 |               253,552 |
 | Lookup table only                                |             274,350 |               274,350 |
 | Lookup and empty-row filter before Ready preview |             302,057 |               302,057 |
-| Current image with Ready paddle preview          |             302,283 |               302,283 |
+| Ready-preview image before public Mid IR optimization |        302,283 |               302,283 |
+| Ready-preview image built from `6bd73bc`         |             126,905 |               126,905 |
 | Fibonacci-128 baseline                           |               4,684 |                 4,684 |
 
-At the default 393,216-Cell WASM CPU capacity, the current Breakout image leaves 90,933 Cells of headroom. The static
+The `6bd73bc` image has SHA-256 `f74eec123d33f2d91025309306fda2f9fef51c56a06cd2db1a512e0fdca4d330`.
+At the default 393,216-Cell WASM CPU capacity, it leaves 266,311 Cells of headroom. The static
 CPU array occupies 1,572,864 bytes (1.5 MiB). Observed linear-memory offsets for one build were 2,912 in Release and
 70,720 in Debug; these offsets vary by build and instance. Earlier Debug stack-usage output reported static frames of
 240 bytes for `Machine::load`, 224 bytes for Bridge `vm_load_full`, and 128 bytes for `Machine::run`. Those per-function
@@ -39,7 +41,7 @@ count was 19,265,088. VM timing excluded module download, JSON parsing and page 
 benchmark was retired when direct [Node WASM tests](../wasm-node/cross-runtime.test.mjs) took ownership of VM
 comparison.
 
-The current Ready-preview image, run from the default initial frame through LOSE at Tick 132 with no preview inputs,
+The 302,283-Cell Ready-preview image, run from the default initial frame through LOSE at Tick 132 with no preview inputs,
 reached **19,272,173 Guest cycles**. Native and Release WASM snapshots agree at the selected events; direct
 Debug/Release Node execution agrees on every published frame and Guest Cycle Count. Ready-preview publications
 themselves have no wall-time measurement here.

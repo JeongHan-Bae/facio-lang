@@ -1,0 +1,3 @@
+// Test fixture: the two-instruction image fixes CLI trace positions and cycles.
+present();
+halt();

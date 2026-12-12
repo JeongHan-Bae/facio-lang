@@ -63,7 +63,7 @@ accumulator by `2r + bit × multiplicand` modulo `2^128`. Zero and one operands 
 For the default Fibonacci seed, the final result is already `power.current`; custom seeds retain the two U128 products
 and addition.
 
-The one-instruction budget test now has two requests. Mode 0 with `n=3` executes the highest-bit doubling path and
+The one-instruction budget test has two requests. Mode 0 with `n=3` executes the highest-bit doubling path and
 returns `Q^3`. Mode 1 with left exponent 2 and right exponent 1 executes a production `fib_square` to obtain `Q^2`,
 then passes that value to production `fib_multiply` in the same execution. Both requests compare a single-instruction
 run with a large-budget run over the complete frame, memory, PC, cycles and `frame_ready → halted` events.

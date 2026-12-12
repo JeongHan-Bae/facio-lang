@@ -39,9 +39,35 @@ struct ConstantValue {
     std::vector<ConstantValue> elements;
 };
 
+enum class PlaceCheckRole : std::uint8_t { output_target, read_source };
+
 struct PlaceCheck {
     std::vector<typed_ir::PlaceId> places;
     std::vector<SourceSpan> origins;
+    PlaceCheckRole role = PlaceCheckRole::output_target;
+    std::optional<std::uint32_t> argument_index;
+};
+
+
+using BlockId = std::uint32_t;
+
+struct ControlEdge {
+    BlockId target;
+    std::vector<scope::ScopeId> exited;
+    std::vector<scope::ScopeId> entered;
+    bool operator==(const ControlEdge&) const = default;
+};
+
+struct BasicBlock {
+    std::uint32_t begin;
+    std::uint32_t end;
+    std::optional<scope::ScopeId> scope;
+    scope::OwnerKind owner_kind;
+    std::uint32_t owner;
+    std::vector<ControlEdge> successors;
+    std::optional<std::uint32_t> resume_pc;
+    std::optional<BlockId> call_target;
+    bool operator==(const BasicBlock&) const = default;
 };
 
 // Mid IR owns the common typed graph. MidLowering adds explicit control flow
@@ -50,10 +76,13 @@ struct Program {
     typed_ir::Program typed;
     std::vector<std::optional<ConstantValue>> constants;
     std::vector<Instruction> code;
+    std::vector<std::optional<scope::ScopeId>> code_scopes;
+    std::vector<BasicBlock> blocks;
     std::vector<PlaceCheck> place_checks;
     std::vector<std::vector<ValueInstruction>> value_flows;
     std::vector<std::uint32_t> procedure_entry;
     std::vector<Instruction> consteval_code;
+    std::vector<std::optional<scope::ScopeId>> consteval_code_scopes;
     std::vector<std::uint32_t> consteval_entry;
     std::uint32_t entry = 0;
 };

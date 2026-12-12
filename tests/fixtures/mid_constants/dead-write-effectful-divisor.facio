@@ -1,0 +1,9 @@
+input int sample;
+output int result;
+{
+    int k = 3;
+    result = 8 / [2, k / sample][0];
+    k = 7;
+}
+present();
+halt();

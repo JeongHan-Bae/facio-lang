@@ -1,0 +1,16 @@
+input int sample;
+output int seen;
+
+procedure twice(const int v) {
+    int i = 0;
+    while (i < 2) {
+        seen = v;
+        present();
+        i += 1;
+    }
+}
+
+twice(sample);
+seen = sample;
+present();
+halt();

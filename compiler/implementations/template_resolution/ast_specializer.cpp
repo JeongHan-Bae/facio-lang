@@ -249,6 +249,22 @@ private:
         return id;
     }
 
+    Result<bool> clone_variable(a::VariableDecl& variable, std::uint32_t depth) {
+        auto type = clone_type(variable.type);
+        if (!type) return fail<bool>(type.error());
+        if (variable.extent) {
+            auto extent = clone_expression(*variable.extent, depth + 1);
+            if (!extent) return fail<bool>(extent.error());
+            variable.extent = *extent;
+        }
+        if (variable.initializer) {
+            auto value = clone_expression(*variable.initializer, depth + 1);
+            if (!value) return fail<bool>(value.error());
+            variable.initializer = *value;
+        }
+        return true;
+    }
+
     Result<a::StmtId> clone_statement(a::StmtId old, std::uint32_t depth) {
         if (old.value >= statement_limit_ || depth > 512 ||
             arena_.statements.size() >= std::numeric_limits<std::uint32_t>::max())
@@ -293,6 +309,13 @@ private:
                 argument = *value;
             }
         } else if (auto* branch = std::get_if<a::If>(&statement.node)) {
+            std::optional<ScopeFrame> header_scope;
+            if (branch->header) {
+                header_scope.emplace(shadowed_);
+                auto header = clone_variable(*branch->header, depth + 1);
+                if (!header) return fail<a::StmtId>(header.error());
+                header_scope->add(branch->header->name);
+            }
             auto condition = clone_expression(branch->condition, depth + 1);
             if (!condition) return fail<a::StmtId>(condition.error());
             auto then_block = clone_block(branch->then_block, depth + 1);
@@ -311,6 +334,20 @@ private:
             if (!body) return fail<a::StmtId>(body.error());
             loop->condition = *condition;
             loop->body = *body;
+        } else if (auto* loop = std::get_if<a::For>(&statement.node)) {
+            ScopeFrame header_scope{shadowed_};
+            auto header = clone_variable(loop->header, depth + 1);
+            if (!header) return fail<a::StmtId>(header.error());
+            header_scope.add(loop->header.name);
+            auto condition = clone_expression(loop->condition, depth + 1);
+            if (!condition) return fail<a::StmtId>(condition.error());
+            auto body = clone_block(loop->body, depth + 1);
+            if (!body) return fail<a::StmtId>(body.error());
+            auto step = clone_statement(loop->step, depth + 1);
+            if (!step) return fail<a::StmtId>(step.error());
+            loop->condition = *condition;
+            loop->body = *body;
+            loop->step = *step;
         } else if (auto* returned = std::get_if<a::Return>(&statement.node)) {
             if (returned->value) {
                 auto value = clone_expression(*returned->value, depth + 1);
@@ -335,18 +372,8 @@ private:
         ScopeFrame scope{shadowed_};
         for (auto& declaration : block.declarations) {
             if (auto* variable = std::get_if<a::VariableDecl>(&declaration)) {
-                auto type = clone_type(variable->type);
-                if (!type) return fail<a::BlockId>(type.error());
-                if (variable->extent) {
-                    auto extent = clone_expression(*variable->extent, depth + 1);
-                    if (!extent) return fail<a::BlockId>(extent.error());
-                    variable->extent = *extent;
-                }
-                if (variable->initializer) {
-                    auto value = clone_expression(*variable->initializer, depth + 1);
-                    if (!value) return fail<a::BlockId>(value.error());
-                    variable->initializer = *value;
-                }
+                auto cloned = clone_variable(*variable, depth);
+                if (!cloned) return fail<a::BlockId>(cloned.error());
                 scope.add(variable->name);
             } else {
                 auto& constant = std::get<a::ConstantDecl>(declaration);

@@ -1,0 +1,8 @@
+struct Pair { int x; int y; };
+struct Request { int index; Pair a[2]; };
+input Request req;
+output int seen;
+procedure pick(const Pair v, into int dst) { dst = v.x; }
+pick(req.a[req.index], seen);
+present();
+halt();

@@ -1,0 +1,11 @@
+input int request[20];
+output int data[20];
+data = request;
+present();
+data = request;
+yield();
+wait_input();
+present();
+data = request;
+present();
+halt();

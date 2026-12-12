@@ -42,7 +42,7 @@ const programs = [
   },
   {
     name: 'aggregate record and array template values',
-    source: readFileSync(projectPath('examples/grammar/aggregate_template.facio'), 'utf8'),
+    source: readFileSync(projectPath('tests/fixtures/templates/aggregate_template.facio'), 'utf8'),
     frame: [{ name: 'result', values: [7, 7, 7] }],
   },
 ];

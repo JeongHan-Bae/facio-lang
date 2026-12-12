@@ -1,0 +1,11 @@
+struct Pair { int x; int y; };
+input int sample;
+output int seen;
+procedure pick(const Pair v, int z, into int dst) { dst = v.x + z; }
+{
+    Pair a[2];
+    a[0].x = 7;
+    pick(a[sample + 2], 8 / sample, seen);
+}
+present();
+halt();

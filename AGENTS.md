@@ -7,7 +7,8 @@ Showcase as a complete browser example. `showcase/` is not language core. FacIO 
 Matrix2/FibPower examples, which run on Native and WASM. Describe validation by its actual scope. A default-start
 Breakout WIN replay, Web Host budget boundary, and final independent Consteval clause audit remain follow-up work.
 
-Use `docs/language-spec.md`, `docs/language-design.md`, and `docs/architecture.md` for the language and compiler;
+Use `docs/language-spec.md`, `docs/language-design.md`, `docs/optimization-contract.md`, and
+`docs/architecture.md` for the language and compiler;
 `machine-spec/README.md` for the SUBLEQ ABI; and `BUILD.md` for builds. `tmp/` is ignored local scratch material.
 Do not commit it or use it as a normative source.
 
@@ -30,6 +31,13 @@ Do not commit it or use it as a normative source.
 - `facio::compiler::compile()` returns language Mid IR or a source error and never selects a backend. In `facioc`,
   `main` maps the explicit target string to an enum with `jh::meta::lookup_map`, then composes the backend and writer in
   that enum branch. Reject missing and unknown targets; do not implicitly select SUBLEQ.
+- Each backend's `pipeline.hpp` includes its own artifact-writer header and declares a capitalized `using Writer = ...`
+  in that backend namespace. The CLI includes only enabled backend pipelines and uses their `Writer` aliases. CMake's
+  backend list defaults to every supported backend; an explicitly empty list or unknown name is an error. Configure
+  only selected backend targets, their adapters and their third-party dependencies. Keep the compiler language core
+  buildable without a CLI backend, and keep Native Runtime JSON as an independent dependency. Share the native Release
+  optimization policy across Compiler and Runner through `FACIO_NATIVE_RELEASE_OPTIMIZATION` rather than adding a second
+  toolkit flag set.
 - STL and JH-Toolkit form the Foundation Layer and may enter core contracts. Keep other third-party libraries in the
   implementations or platform adapters that need them; do not expose their proprietary types through public contracts.
 - For an aggregate intended to remain trivial, initialize either none of its members or all of them, both in member
@@ -103,6 +111,10 @@ Do not commit it or use it as a normative source.
   that only the selected branch can be read.
 - Use JH-Toolkit tiny-test for unit and composed tests. Keep independent semantics in independent cases; do not abort an
   entire suite at its first failure with `assert`.
+- Name each test file, case and BDD scenario for the behavior it actually checks. Keep isolated stage contracts in unit
+  tests, cross-stage and cross-target behavior in composed tests, observable product scenarios in BDD, direct VM checks
+  in Node, and browser interaction in Showcase Playwright. Move a case when its primary assertion belongs to another
+  suite; do not preserve review codes or temporary phase names as permanent test identities.
 - Write red-green TDD expectations from the language contract. A valid FacIO program must be asserted to compile and
   execute correctly; an invalid program must be asserted to produce its actual required diagnostic. Never make a valid
   case green by expecting `unsupported_feature`, adding an intentional source rejection, or weakening the assertion.
@@ -117,5 +129,14 @@ Do not commit it or use it as a normative source.
   artifact.
 - When a development task has a Markdown checklist, read progress with HowDone and update leaf tasks according to
   todo-checkbox rules. A completion mark needs implementation and verification evidence.
+- Give each detailed contract one owning document: source behavior in `docs/language-spec.md`, rationale in
+  `docs/language-design.md`, mandatory public Mid IR optimization in `docs/optimization-contract.md`, composition and
+  ownership in `docs/architecture.md`, machine ABI in `machine-spec/README.md`, and commands in `BUILD.md`. Other
+  documents should link to that owner with only the context they need. Read prose against implementation and tests;
+  correct stale claims, contradictions, vague assertions, repeated explanations, and empty rhetoric. Keep a negative
+  contrast when it distinguishes a real alternative; delete an empty contrast and its preceding clause if both merely
+  state the obvious. Use timeless negation for a standing rule instead of “no more” or “not again.” These editorial
+  rules apply to project documentation, including product design; only the branding introduction in
+  `README.md` is exempt.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for commit message format. The public `main` history starts with one orphan
   initial commit. The maintainer will publish the branch with GitHub Desktop; do not push or publish from this workspace.

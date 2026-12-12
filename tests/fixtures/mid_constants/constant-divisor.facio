@@ -1,0 +1,5 @@
+input int sample;
+output int result;
+result = sample / 4;
+present();
+halt();

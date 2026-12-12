@@ -24,7 +24,7 @@ test('Matrix2 and FibPower match every Native frame, event, PC, cycle and Cell',
     const vm = await createVm();
     assert.ok(native.length >= 4);
     for (const row of native) {
-      const image = imageFrom(`showcase/public/${row.asset}`);
+      const image = imageFrom(`build-native/${row.asset}`);
       assert.equal(loadImage(vm, image), 0, row.name);
       assert.equal(submitInputs(vm, image,
         Object.fromEntries(row.inputs.map(({ name, values }) => [name, values]))), 0, row.name);

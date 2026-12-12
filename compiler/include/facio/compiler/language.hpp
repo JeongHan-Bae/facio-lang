@@ -21,6 +21,8 @@ enum class CompileError {
     template_no_match, template_ambiguity, template_signature_mismatch,
     invalid_field, invalid_control, arity_mismatch, overlapping_target,
     readonly_target, invalid_output_use, invalid_output_actual,
+    header_target_not_must_read, for_step_not_writing_target,
+    literal_false_while, empty_loop_body, host_only_loop_body,
     output_missing_write, output_repeated_write,
     recursive_type, recursive_call, cyclic_compile_time_dependency, consteval_effect,
     consteval_fuel_exhausted, consteval_memory_exhausted,
@@ -50,7 +52,6 @@ struct CompileFailure {
 };
 
 struct CompileOptions {
-    bool optimize_mid_constants = true;
     std::uint32_t max_into_expansions = 10'000;
     std::uint32_t max_template_instances = 4'096;
     std::uint64_t max_consteval_steps = 4'000'000;

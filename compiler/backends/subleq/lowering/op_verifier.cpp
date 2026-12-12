@@ -61,7 +61,12 @@ Access access(const o::Node& node) {
         result.values.push_back(branch_false->condition);
     else if (const auto* branch_true = std::get_if<o::BranchTrue>(&node))
         result.values.push_back(branch_true->condition);
-    else if (const auto* call = std::get_if<o::Call>(&node)) result.values = call->arguments;
+    else if (const auto* call = std::get_if<o::Call>(&node)) {
+        for (const auto& binding : call->bindings)
+            if (const auto* snapshot = std::get_if<o::SnapshotArgument>(&binding))
+                result.values.push_back(snapshot->value);
+            else result.places.push_back(std::get<o::BorrowArgument>(binding).source);
+    }
     return result;
 }
 
@@ -77,7 +82,10 @@ bool type_ok(const o::Program& p, const o::Node& node) {
                                          : vt(x->out) == 1 && vt(x->operand) <= 1;
     if (const auto* x = std::get_if<o::Binary>(&node)) {
         const bool compare = x->op >= o::BinaryOp::less;
-        return vt(x->left) == 0 && vt(x->right) == 0 && vt(x->out) == (compare ? 1u : 0u);
+        return vt(x->left) == 0 && vt(x->right) == 0 &&
+               vt(x->out) == (compare ? 1u : 0u) &&
+               (!x->divisor_nonzero || x->op == o::BinaryOp::divide ||
+                x->op == o::BinaryOp::modulo);
     }
     if (const auto* x = std::get_if<o::ConstructRecord>(&node)) {
         if (vt(x->out) != x->type.value || p.types[x->type].kind != o::TypeKind::record ||
@@ -133,9 +141,14 @@ bool type_ok(const o::Program& p, const o::Node& node) {
     if (const auto* x = std::get_if<o::BranchTrue>(&node)) return vt(x->condition) <= 1;
     if (const auto* x = std::get_if<o::Call>(&node)) {
         if (x->procedure >= p.procedure_parameters.size() ||
-            x->arguments.size() != p.procedure_parameters[x->procedure].size()) return false;
-        for (std::size_t i = 0; i < x->arguments.size(); ++i)
-            if (vt(x->arguments[i]) != p.symbols[p.procedure_parameters[x->procedure][i]].type.value) return false;
+            x->bindings.size() != p.procedure_parameters[x->procedure].size()) return false;
+        for (std::size_t i = 0; i < x->bindings.size(); ++i) {
+            const auto expected = p.symbols[p.procedure_parameters[x->procedure][i]].type.value;
+            if (const auto* snapshot = std::get_if<o::SnapshotArgument>(&x->bindings[i])) {
+                if (vt(snapshot->value) != expected) return false;
+            } else if (pt(std::get<o::BorrowArgument>(x->bindings[i]).source) != expected)
+                return false;
+        }
     }
     return true;
 }
@@ -151,7 +164,9 @@ bool effect_ok(const o::Operation& operation) {
                         std::holds_alternative<o::CheckDisjoint>(node) ||
                         std::holds_alternative<o::Trap>(node);
     if (const auto* binary = std::get_if<o::Binary>(&node))
-        expected.may_trap = binary->op == o::BinaryOp::divide || binary->op == o::BinaryOp::modulo;
+        expected.may_trap = (binary->op == o::BinaryOp::divide ||
+                             binary->op == o::BinaryOp::modulo) &&
+                            !binary->divisor_nonzero;
     expected.may_suspend = std::holds_alternative<o::Present>(node) ||
                            std::holds_alternative<o::Yield>(node) ||
                            std::holds_alternative<o::WaitInput>(node);
@@ -223,8 +238,14 @@ bool commit_regions_ok(const o::Program& program) {
 jh::meta::expected<bool, CompileError> verify_impl(const o::Program& p) {
     if (p.types.size() < 2 || p.operations.empty() || p.entry >= p.operations.size() ||
         p.value_types.size() != p.value_count || p.place_types.size() != p.place_count ||
-        p.procedure_entry.size() != p.procedure_parameters.size())
+        p.procedure_entry.size() != p.procedure_parameters.size() ||
+        (!p.source_procedures.empty() &&
+         p.source_procedures.size() != p.procedure_entry.size()))
         return fail<bool>(CompileError::invalid_semantic_ast);
+    for (const auto& procedure : p.source_procedures)
+        if (procedure.source_id &&
+            procedure.source_name.empty())
+            return fail<bool>(CompileError::invalid_semantic_ast);
     if (p.types[0].kind != o::TypeKind::int32 || p.types[1].kind != o::TypeKind::boolean)
         return fail<bool>(CompileError::invalid_semantic_ast);
     for (std::size_t i = 0; i < p.types.size(); ++i) {
@@ -320,6 +341,24 @@ jh::meta::expected<bool, CompileError> verify_impl(const o::Program& p) {
             return fail<bool>(CompileError::invalid_semantic_ast);
         if (!type_ok(p, operation.node)) return fail<bool>(CompileError::invalid_semantic_ast);
         accesses.push_back(std::move(used));
+    }
+    std::vector<std::uint8_t> definitions(p.value_count);
+    std::vector<std::optional<std::int32_t>> scalar_values(p.value_count);
+    for (std::size_t pc = 0; pc < count; ++pc) {
+        if (accesses[pc].value_def) {
+            const auto id = accesses[pc].value_def->value;
+            if (definitions[id] < 2) ++definitions[id];
+            if (const auto* scalar = std::get_if<o::Scalar>(&p.operations[pc].node))
+                scalar_values[id] = scalar->value;
+        }
+    }
+    for (const auto& operation : p.operations) {
+        const auto* binary = std::get_if<o::Binary>(&operation.node);
+        if (!binary || !binary->divisor_nonzero) continue;
+        const auto right = binary->right.value;
+        if (definitions[right] != 1 || !scalar_values[right] ||
+            *scalar_values[right] == 0)
+            return fail<bool>(CompileError::invalid_semantic_ast);
     }
     if (!commit_regions_ok(p)) return fail<bool>(CompileError::invalid_semantic_ast);
     // Must-definition dataflow. Procedure entries are separate roots; Call is

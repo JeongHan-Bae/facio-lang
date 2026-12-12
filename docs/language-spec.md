@@ -5,8 +5,9 @@ and resource-constrained computational environments. It defines target-independe
 structured I/O, and compile-time computation. [Language design](language-design.md) explains these choices; this
 document defines syntax and observable behavior.
 
-SUBLEQ is the implemented compilation target, and [subleq-vm](../machine-spec/README.md) executes its Program Image.
-The [compiler architecture](architecture.md) describes the implementation.
+SUBLEQ and GNU89 are implemented compilation targets. [subleq-vm](../machine-spec/README.md) executes the SUBLEQ Program Image.
+The [compiler architecture](architecture.md) describes the implementation. The
+[language optimization contract](optimization-contract.md) defines mandatory properties of the public Mid IR.
 
 ## 1. Language scope
 
@@ -18,7 +19,7 @@ source semantics.
 Dynamic allocation, pointer access, recursive calls, character or string types, and operating-system calls are outside
 the source language. Host interaction uses the declared input/output roots and control operations. Data-dependent loops
 and external waits remain possible, so execution time is not statically bounded. The current grammar has no
-floating-point or `for` form.
+floating-point or `do ... while` form.
 
 ## 2. Lexical rules
 
@@ -33,7 +34,7 @@ floating-point or `for` form.
   a lexical error.
 - The reserved words are `int`, `bool`, `const`, `input`, `output`, `struct`, `procedure`, `consteval`, `function`,
   `into`, `template`, `requires`,
-  `if`, `else`, `while`, `return`, `break`, `continue`, `unpack`, `true`, `false`, `present`, `yield`, `halt`,
+  `if`, `else`, `while`, `for`, `return`, `break`, `continue`, `unpack`, `true`, `false`, `present`, `yield`, `halt`,
   `wait_input` and `trap`. The five intrinsic call names are reserved even in a declaration that does not call them.
   Newlines do not terminate statements; required semicolons are explicit.
 
@@ -62,7 +63,7 @@ initializer      = '=', expression ;
 
 procedure_def    = 'procedure', IDENT, '(', [ parameters ], ')', block ;
 consteval_function = 'consteval', 'function', type, [ array_extent ], IDENT,
-                   '(', [ parameters ], ')', block ;
+                   '(', [ value_parameters ], ')', block ;
 template_def     = 'template', '<', value_parameter, { ',', value_parameter }, '>',
                    [ 'requires', expression ],
                    ( struct_def | procedure_def | consteval_function ) ;
@@ -70,7 +71,9 @@ value_parameter  = type, IDENT, [ array_extent ] ;
 template_id      = IDENT, '<', template_argument, { ',', template_argument }, '>' ;
 template_argument = expression ;
 parameters       = parameter, { ',', parameter } ;
-parameter        = [ 'into' ], type, IDENT, [ array_extent ] ;
+value_parameters = value_formal, { ',', value_formal } ;
+value_formal     = [ 'const' ], type, IDENT, [ array_extent ] ;
+parameter        = value_formal | 'into', type, IDENT, [ array_extent ] ;
 block            = '{', { local_decl }, { statement }, '}' ;
 local_decl       = variable_decl | constant_decl ;
 
@@ -81,6 +84,7 @@ statement        = assignment, ';'
                  | intrinsic_call, ';'
                  | if_stmt
                  | while_stmt
+                 | for_stmt
                  | 'return', ';'
                  | 'return', expression, ';'
                  | 'break', ';'
@@ -98,9 +102,12 @@ procedure_call   = ( IDENT | template_id ), '(', [ arguments ], ')' ;
 arguments        = expression, { ',', expression } ;
 intrinsic_call   = ( 'present' | 'yield' | 'halt'
                    | 'wait_input' | 'trap' ), '(', ')' ;
-if_stmt          = 'if', '(', expression, ')', block,
+if_init          = type, IDENT, [ array_extent ], '=', expression ;
+for_decl         = type, IDENT, [ array_extent ], [ '=', expression ] ;
+if_stmt          = 'if', '(', [ if_init, ';' ], expression, ')', block,
                    [ 'else', ( block | if_stmt ) ] ;
 while_stmt       = 'while', '(', expression, ')', block ;
+for_stmt         = 'for', '(', for_decl, ';', expression, ';', assignment, ')', block ;
 
 expression       = logical_or ;
 logical_or       = logical_and, { '||', logical_and } ;
@@ -126,7 +133,7 @@ array_value      = '[', expression, { ',', expression }, ']'
 
 Top-level declarations of every kind may appear in any order before the entry statements. The compiler registers all
 top-level names, types and callable signatures before resolving bodies and executable statements; references to later
-declarations are valid. Dependency cycles remain errors. Procedure, `if` and `while` bodies require braces. `else if`
+declarations are valid. Dependency cycles remain errors. Procedure, `if`, `while` and `for` bodies require braces. `else if`
 means `else` followed by a complete `if_stmt`, so there is no dangling `else`. In every Block, local declarations
 precede statements. A local becomes visible at its declaration and remains visible through the end of its Block.
 Initializers run in declaration order before the Block's statement region. Entry statements execute in source order.
@@ -150,7 +157,7 @@ error, never `template_ambiguity`.
 | 5                       | `<`, `<=`, `>`, `>=`                                | Non-chainable, `bool`                       |
 | 6                       | `==`, `!=`                                          | Non-chainable, `bool`                       |
 | 7                       | `&&`                                                | Left associative, short-circuit, `bool`     |
-| 8                       | `                                                   |                                             |` | Left associative, short-circuit, `bool` |
+| 8                       | `\|\|`                                              | Left associative, short-circuit, `bool`     |
 
 `int` is signed Int32. Addition, subtraction and multiplication wrap modulo 2^32; division truncates toward zero. Except
 for `INT32_MIN / -1`, quotient and remainder satisfy the ordinary integer relation `a=bq+r`; wraparound gives the
@@ -246,14 +253,56 @@ visible globals, and a call may target a later declaration. The call graph over 
 functions must be acyclic. Every bound call in every well-formed branch counts, including a constant-false branch and an
 unused callable. A terminating base case does not permit recursion; a loop may repeatedly call an acyclic helper.
 
-A `while` condition is reevaluated before each iteration; `if` executes only its selected branch. `return;` exits a
-runtime procedure and is invalid at top level. `break;` and `continue;` apply only inside the nearest loop. Entering a
-block reexecutes its local declarations; resuming a suspended block does not reenter or reinitialize it.
+`const T` is a read-only by-value formal in both runtime procedures and compile-time functions. A write to the whole
+formal or any subobject, including an `into` actual, is rejected at the target with the declaration location attached.
+An ordinary `T` formal remains writable within its call, but the compiler records it as effectively read-only when no
+bound source write targets it. This inferred fact does not alter the callable signature or make a runtime value eligible
+for a template argument. `const` and `into` cannot be combined; template value formals retain their unqualified syntax.
+
+A `while` condition is reevaluated before each iteration. A `for` initializes its declared header object once, checks
+its condition before each iteration, and executes its assignment step after each completed iteration. `continue;`
+reaches the `for` step; `break;` skips it. The `for` header, iteration and body have distinct nested scopes. A headed
+`if` initializes its object once before its first condition and keeps it visible through the `else if` chain; a later
+headed `else if` creates its own nested scope only when reached. Each entered body block initializes its declarations
+anew. Suspension and budget exhaustion preserve the active scope and never replay completed initialization.
+
+The first condition of a headed `if` and every condition evaluation of a `for` must read the declared header object on
+every normally completing source evaluation path. Short-circuit paths count separately. A `for` step must write that
+object or one of its subobjects. A direct `while(false)` or `while(0)`, including extra grouping parentheses, is
+rejected. Each loop body is checked independently of its header, condition and step, even when its first iteration is
+known not to execute. A structurally reachable write to an object already alive when the body is entered makes the
+body valid. So does a reachable `break`, `continue`, `return`, `halt()`, `trap()`, or a possible implicit language trap.
+The write may target a field or element of an outer object. Writes only to objects created inside this body do not
+qualify. Calls contribute their bound write targets and control effects; a normal callee return is not a jump out of
+the caller's body.
+
+If no qualifying write or control effect exists, a body containing only harmless local work and normal completion is
+`empty_loop_body`. If the remaining reachable effects are only `yield()`, `present()` and `wait_input()` with no data
+controlling whether they occur, it is `host_only_loop_body`. A condition inside the body that reads data to choose an
+event is not host-only. Any unexcluded fault, unknown write ownership, nonreturning nested execution or unresolved
+control effect is retained. This tests whether one entry into the body is equivalent to an empty block; removing the
+entire loop is a separate optimization proof. Current checks do not infer equality facts from `if` predicates or
+solve ranges. A known false `while` condition inferred from a name or expression does not trigger the direct-literal
+error, but its body is still checked. These checks precede optimization.
+
+`if` executes only its selected branch. `return;` exits a runtime procedure and is invalid at top level. `break;` and
+`continue;` apply only inside the nearest loop. Bare blocks are statements with their own local scope and no call
+boundary.
+
+A jump ends every dynamic scope instance outside its target's retained ancestor path. A later loop iteration creates
+a new instance even when it reuses the same static scope. A procedure call retains the caller path; its `return`
+ends only that call and resumes the saved caller continuation. A `break` or `continue` inside the callee never exits a
+caller loop. These exits are logical lifetime changes and do not require clearing local storage.
 
 `present()` publishes the current complete output root and suspends. `yield()` suspends without publishing. `wait_input()`
-waits for a newer complete host input. `halt()` terminates normally; `trap()` terminates abnormally. Empty files,
+consumes a newer complete host input immediately if one is pending, or waits until one arrives. `halt()` terminates normally; `trap()` terminates abnormally. Empty files,
 comments-only files and declaration-only programs are valid. Falling off the top-level entry ends normally as an
 implicit HALT; falling off a procedure body returns to its caller.
+
+HALT ends the whole execution, including active callers, without taking their return paths or publishing another
+frame. TRAP freezes the actual active source call chain, fault reason and source location before returning to the host;
+it cannot resume. Both are sticky until Reset or successful program replacement. Neither rolls back assignments made
+before it. The host retains storage and the last published frame, while active source objects lose access eligibility.
 
 The top-level entry belongs to the hosted state machine, not an operating-system process. FacIO has no clock and does not
 schedule its own execution. A host advances it through bounded requests; an infinite loop may need an unbounded number
@@ -286,8 +335,9 @@ The call expression is a primary expression under the precedence above. Array ex
 Int32 values. The function return type and receiving constant must match element type and length. A function can use
 top-level constants and types regardless of declaration order. A template value argument requires eligible declared
 sources as defined in Section 10; compile-time function bodies may use their own local values. Local variables, arrays
-and structs retain ordinary whole-value semantics. `if`, `while`, local assignment, array element writes and
-nonrecursive Consteval calls are supported. No `for` or dynamic allocation is added.
+and structs retain ordinary whole-value semantics. Headed `if`, `for`, `while`, bare blocks, `const` value formals,
+local assignment, array element writes and nonrecursive Consteval calls use the same source semantics and loop rules
+as runtime code. Dynamic allocation is unavailable.
 
 Compile-time execution follows the same Int32, short-circuit and aggregate value rules as runtime execution. Type
 construction still requires simple constants known during Semantic Analysis; a complex compile-time result cannot
@@ -307,7 +357,7 @@ parameter-mode keyword, not a type or user name. A compile-time function cannot 
 A runtime procedure returns no value; `return;` exits to the caller even from a nested loop. A value-bearing runtime
 return and a top-level return are errors.
 
-At a call, process actuals once from left to right. Snapshot each ordinary input at its position. An output actual must
+At a call, process actuals once from left to right. Capture each ordinary input's by-value result at its position. An output actual must
 be an existing writable place of the exact concrete type, including nominal record and array shape. Bind its root,
 then evaluate and check each field or index projection in source order. Each dynamic index is evaluated once and
 immediately bounds-checked. Freeze the bound root and selectors for the invocation, including across `present()` and
@@ -371,5 +421,5 @@ defaults to 10,000. The compiler also bounds compile-time steps, temporary Cells
 these limits do not change target VM memory. The prerequisite path has the separate CMake-configurable
 `FACIO_MAX_PREREQUISITE_DEPTH` bound described in the [build guide](../BUILD.md).
 
-The [architecture](architecture.md#output-normalization-and-check_places) defines how the language core resolves these
+The [architecture](architecture.md#call-argument-normalization-and-check_places) defines how the language core resolves these
 constructs before the target backend receives Mid IR.

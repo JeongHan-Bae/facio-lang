@@ -1,0 +1,12 @@
+const int tab[3] = [1, 2, 4];
+input int sample;
+output int result;
+
+{
+    int k = 0;
+    result = sample / tab[tab[k] + 0];
+    k = 7;
+}
+
+present();
+halt();

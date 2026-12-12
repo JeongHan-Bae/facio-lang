@@ -1,4 +1,4 @@
-Feature: R2 procedure templates become concrete executable images
+Feature: Procedure templates become concrete executable images
   Scenario: Two value specializations publish independent outputs
     Given the suite loads a facioc-generated procedure template image
     When the Native SUBLEQ runner reaches its first publication

@@ -2,6 +2,7 @@
 
 #include "domain/typed_ir/program.hpp"
 #include "domain/mid_ir/program.hpp"
+#include "implementations/lowering/mid_control_flow.hpp"
 
 #include <utility>
 
@@ -43,7 +44,10 @@ inline m::Program mid_sum() {
     p.code = {{m::Op::execute_assignment, 0, 0, {1, 17}},
               {m::Op::present, 0, 0, {18, 27}},
               {m::Op::halt, 0, 0, {27, 27}}};
+    p.code_scopes.resize(p.code.size());
     p.entry = 0;
+    auto blocks = facio::compiler::implementations::MidControlFlow::derive(p);
+    if (blocks) p.blocks = std::move(*blocks);
     return p;
 }
 

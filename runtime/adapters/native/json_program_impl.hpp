@@ -11,6 +11,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace subleq::runtime::adapters {
 namespace {
@@ -121,6 +122,31 @@ ProgramImage read_program(std::istream& input) {
         program.diagnostic = DiagnosticDescriptor{
             unsigned_cell(diagnostic.at("reason_address")),
             unsigned_cell(diagnostic.at("site_address"))};
+    }
+    if (document.contains("source_calls") && !document.at("source_calls").is_null()) {
+        const auto& metadata = document.at("source_calls");
+        if (!metadata.at("procedures").is_array() ||
+            !metadata.at("calls").is_array() ||
+            metadata.at("procedures").size() > max_source_sites ||
+            metadata.at("calls").size() > max_source_sites)
+            throw std::runtime_error("source call metadata exceeds resource limit");
+        SourceCallMetadata parsed;
+        for (const auto& procedure : metadata.at("procedures")) {
+            std::optional<std::uint32_t> source_id;
+            if (!procedure.at("source_id").is_null())
+                source_id = unsigned_cell(procedure.at("source_id"));
+            parsed.procedures.push_back({
+                unsigned_cell(procedure.at("entry_point")),
+                unsigned_cell(procedure.at("return_address_cell")),
+                source_id, procedure.at("source_name").get<std::string>()});
+        }
+        for (const auto& call : metadata.at("calls"))
+            parsed.calls.push_back({
+                unsigned_cell(call.at("continuation_point")),
+                unsigned_cell(call.at("caller_owner")),
+                unsigned_cell(call.at("callee_owner")),
+                unsigned_cell(call.at("source_site_id"))});
+        program.source_calls = std::move(parsed);
     }
     return program;
 }

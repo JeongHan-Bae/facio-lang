@@ -1,0 +1,9 @@
+input int sample;
+output int seen;
+{
+    int x;
+    x = 4 / sample;
+    seen = sample;
+}
+present();
+halt();

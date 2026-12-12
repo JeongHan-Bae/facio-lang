@@ -1,0 +1,10 @@
+const int N = 2;
+input int sample;
+output int result;
+{
+    int a[2];
+    a = [sample; N];
+    result = a[1];
+}
+present();
+halt();

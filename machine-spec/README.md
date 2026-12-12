@@ -34,12 +34,24 @@ model.
 | `exports[name]`                       | Absolute `address`, contiguous `length`, `type: "i32"`, and `access: "read"` or `"write"` |
 | `source_sites[id]`                    | Half-open source byte span `begin`, `end`                                                 |
 | `diagnostic`                          | Optional `reason_address` and `site_address` guest cells                                  |
+| `source_calls`                        | Optional source-call unwind descriptors; ignored by the instruction executor             |
 
 JSON objects, including `exports`, have no member-order contract. Export bindings are resolved by name. Native and
 WASM adapters explicitly sort export names by unsigned UTF-8 bytes before creating their indexed binding and frame
 arrays; the resulting arrays have a defined order because they are arrays, not because of the source object's layout.
-The `image` and `source_sites` arrays retain their declared element order. Reordering members of any JSON object must
+The `image`, `source_sites`, `source_calls.procedures` and `source_calls.calls` arrays retain their declared element
+order. Reordering members of any JSON object must
 not change loaded machine behavior.
+
+Each `source_calls.procedures` element gives an entry PC, a return-address Cell, an optional source procedure ID and
+its source name. Index `p` describes runtime procedure owner `p + 1`; owner zero is the entry. Each call element gives
+its continuation PC, caller owner, callee owner and a `source_sites` index for the call expression. These are absolute
+guest addresses after assembly. Native JSON loading retains this optional metadata, while the SUBLEQ instruction
+executor ignores it. The SUBLEQ backend's `SourceCallDecoder` uses the fault PC, return Cells and continuation entries
+to reconstruct the complete active source call chain automatically, omitting generated procedures without a source ID.
+Missing metadata does not change execution or invalidate an otherwise conforming image; it prevents that source-call
+reconstruction. The independent VM's `LanguageTrap` contains the reason and source span; the decoded call chain is a
+separate diagnostic view of the stopped machine state.
 
 A `read` export is program-owned data published for the host; a `write` export is host-supplied input. Records and fixed
 arrays flatten to contiguous Cells. Export length counts Cells, and hosts do not depend on compiler symbol slots. A
@@ -67,8 +79,9 @@ stop between those writes is not yet a language trap. On `-7`, the VM validates 
   successful submission gets a new version, even when values are unchanged. Before latching, the newest complete version
   wins.
 - First execution latches the newest version or uses initial image values. Resumption after `present` latches a newer
-  version if one exists. `yield` and budget exhaustion preserve the current version. `wait_input` resumes only with a
-  version newer than the latched one.
+  version if one exists. `yield` and budget exhaustion preserve the current version. If `wait_input` executes with a
+  newer complete version already pending, it latches that version and continues without returning a waiting event;
+  otherwise it waits and resumes only after a newer version is submitted.
 - `run(0)` on a resumable machine changes no instruction, input version or event. A call above the configured
   `max_instruction_budget` returns `invalid_budget` without advancing the VM. Several bounded calls can resume a long
   computation. Halt and language trap are persistent terminal states.
@@ -88,7 +101,7 @@ the new word. Other tests patch later A/B operands and verify faults do not chan
 Native/WASM instances keep memory, PC, input versions, frames and diagnostics isolated through interleaved events and
 Reset.
 
-[`aggregate_copy.facio`](../examples/grammar/aggregate_copy.facio) copies a 256-Cell array to one output. Native
+[`aggregate_copy.facio`](../tests/fixtures/aggregates/aggregate_copy.facio) copies a 256-Cell array to one output. Native
 1/7/31-instruction slices and browser 1/7-instruction slices can pause during guest writes; the published frame remains
 empty until `present`. Resumption then agrees with an uninterrupted run on output, memory, PC and cycles. Its measured
 image size is in the [example benchmark ledger](../examples/docs/benchmark.md).

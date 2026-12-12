@@ -82,6 +82,25 @@ struct DiagnosticDescriptor {
     std::uint32_t site_address;
 };
 
+struct SourceProcedureDescriptor {
+    std::uint32_t entry_point;
+    std::uint32_t return_address_cell;
+    std::optional<std::uint32_t> source_id;
+    std::string source_name;
+};
+
+struct SourceCallDescriptor {
+    std::uint32_t continuation_point;
+    std::uint32_t caller_owner;
+    std::uint32_t callee_owner;
+    std::uint32_t source_site_id;
+};
+
+struct SourceCallMetadata {
+    std::vector<SourceProcedureDescriptor> procedures;
+    std::vector<SourceCallDescriptor> calls;
+};
+
 struct ProgramImage {
     std::uint32_t format = format_version;
     std::uint32_t abi = abi_version;
@@ -91,6 +110,7 @@ struct ProgramImage {
     std::vector<ExportDescriptor> exports;
     std::vector<SourceSite> source_sites;
     std::optional<DiagnosticDescriptor> diagnostic;
+    std::optional<SourceCallMetadata> source_calls;
 };
 
 } // namespace subleq

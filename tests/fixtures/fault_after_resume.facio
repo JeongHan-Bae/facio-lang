@@ -1,0 +1,13 @@
+struct Pair { int x; int y; };
+input int route;
+output int seen;
+int index = 2;
+procedure C(const Pair v) {
+    int slots[1];
+    yield();
+    seen = v.x;
+    slots[index] = 1;
+}
+procedure A() { Pair a; a.x = 7; C(a); }
+procedure B() { Pair b; b.x = 9; C(b); }
+if (route) { A(); } else { B(); }

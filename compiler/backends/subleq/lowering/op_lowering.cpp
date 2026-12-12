@@ -72,7 +72,7 @@ public:
         std::vector<std::uint32_t> map(source_.code.size() + 1);
         for (std::size_t i = 0; i < source_.code.size(); ++i) {
             map[i] = static_cast<std::uint32_t>(out_.operations.size());
-            auto status = instruction(source_.code[i]);
+            auto status = instruction(source_.code[i], i);
             if (!status) return fail<o::Program>(status.error());
         }
         map.back() = static_cast<std::uint32_t>(out_.operations.size());
@@ -129,7 +129,8 @@ private:
         if constexpr (std::is_same_v<Node, o::CheckedIndexValue> || std::is_same_v<Node, o::LocateIndex> ||
                       std::is_same_v<Node, o::CheckDisjoint> || std::is_same_v<Node, o::Trap>) effect.may_trap = true;
         if constexpr (std::is_same_v<Node, o::Binary>)
-            effect.may_trap = node.op == o::BinaryOp::divide || node.op == o::BinaryOp::modulo;
+            effect.may_trap = (node.op == o::BinaryOp::divide ||
+                               node.op == o::BinaryOp::modulo) && !node.divisor_nonzero;
         if constexpr (std::is_same_v<Node, o::Present> || std::is_same_v<Node, o::Yield> ||
                       std::is_same_v<Node, o::WaitInput>) effect.may_suspend = true;
         if constexpr (std::is_same_v<Node, o::Present>) effect.publishes = true;
@@ -176,6 +177,8 @@ private:
                 parameters.push_back(*mapped);
             }
             out_.procedure_parameters.push_back(std::move(parameters));
+            out_.source_procedures.push_back({procedure.source_procedure,
+                                               procedure.source_name});
         }
         return true;
     }
@@ -228,6 +231,46 @@ private:
             emit(o::Scalar{result_id, o::TypeId{0}, static_cast<std::int32_t>(number)}, at);
         } else if (const auto* boolean = std::get_if<h::Boolean>(&raw.node)) {
             emit(o::Scalar{result_id, o::TypeId{1}, boolean->value}, at);
+        } else if (const auto* literal =
+                       std::get_if<h::MaterializedScalar>(&raw.node)) {
+            emit(o::Scalar{result_id, o::TypeId{raw.type}, literal->value}, at);
+        } else if (const auto* projected =
+                       std::get_if<h::ProjectedRead>(&raw.node)) {
+            if (projected->root >= source_.typed.symbols.size())
+                return fail<o::ValueId>(CompileError::invalid_semantic_ast);
+            auto symbol = map_symbol(projected->root);
+            if (!symbol) return fail<o::ValueId>(symbol.error());
+            auto current_type = source_.typed.symbols[projected->root].type;
+            auto location = new_place(o::TypeId{current_type});
+            emit(o::LocateRoot{location, *symbol}, at);
+            for (const auto& step : projected->steps) {
+                if (current_type >= source_.typed.types.size())
+                    return fail<o::ValueId>(CompileError::invalid_semantic_ast);
+                const auto& type = source_.typed.types[current_type];
+                if (const auto* field = std::get_if<h::FieldStep>(&step)) {
+                    const auto found = std::ranges::find_if(type.fields,
+                        [&](const h::Field& member) {
+                            return member.name == field->name;
+                        });
+                    if (found == type.fields.end())
+                        return fail<o::ValueId>(CompileError::invalid_semantic_ast);
+                    current_type = found->type;
+                    const auto next = new_place(o::TypeId{current_type});
+                    emit(o::LocateField{next, location, field->name}, field->source);
+                    location = next;
+                } else {
+                    const auto& index = std::get<h::IndexStep>(step);
+                    if (type.kind != h::TypeKind::array)
+                        return fail<o::ValueId>(CompileError::invalid_semantic_ast);
+                    auto position = expression(index.index);
+                    if (!position) return position;
+                    current_type = type.element;
+                    const auto next = new_place(o::TypeId{current_type});
+                    emit(o::LocateIndex{next, location, *position}, index.source);
+                    location = next;
+                }
+            }
+            emit(o::Read{result_id, location}, at);
         } else if (const auto* read = std::get_if<h::Read>(&raw.node)) {
             auto symbol = map_symbol(read->symbol);
             if (!symbol) return fail<o::ValueId>(symbol.error());
@@ -272,7 +315,19 @@ private:
                 if (!left) return left;
                 auto right = expression(binary->right);
                 if (!right) return right;
-                emit(o::Binary{result_id, static_cast<o::BinaryOp>(binary->op), *left, *right}, at);
+                const auto& divisor = source_.typed.values[binary->right];
+                const bool nonzero = (binary->op == h::BinaryOp::divide ||
+                                      binary->op == h::BinaryOp::modulo) &&
+                    divisor.constant_state == h::ConstState::known &&
+                    divisor.known_value != 0;
+                auto completed_right = *right;
+                if (nonzero && divisor.may_trap) {
+                    completed_right = new_value(o::TypeId{divisor.type});
+                    emit(o::Scalar{completed_right, o::TypeId{divisor.type},
+                                   divisor.known_value}, divisor.source);
+                }
+                emit(o::Binary{result_id, static_cast<o::BinaryOp>(binary->op),
+                               *left, completed_right, nonzero}, at);
             }
         } else if (const auto* field_projection = std::get_if<h::ExtractField>(&raw.node)) {
             auto base = expression(field_projection->base);
@@ -314,21 +369,43 @@ private:
         return o::ValueId{result_id.value};
     }
 
-    jh::meta::expected<bool, CompileError> instruction(const m::Instruction& source) {
+    jh::meta::expected<bool, CompileError> instruction(const m::Instruction& source,
+                                                        std::size_t pc) {
         const auto at = source.origin;
         switch (source.op) {
         case m::Op::enter_block: {
             if (source.operand >= source_.typed.blocks.size()) return fail<bool>(CompileError::invalid_semantic_ast);
-            for (const auto& declaration : source_.typed.blocks[source.operand].declarations) {
-                auto symbol = map_symbol(declaration.symbol);
+            const auto emit_initialization = [&](h::SymbolId symbol_id,
+                                                 std::optional<h::ExprId> initializer,
+                                                 domain::SourceSpan origin)
+                -> jh::meta::expected<bool, CompileError> {
+                auto symbol = map_symbol(symbol_id);
                 if (!symbol) return fail<bool>(symbol.error());
                 std::optional<o::ValueId> initial;
-                if (declaration.initializer) {
-                    auto value = expression(*declaration.initializer);
+                if (initializer) {
+                    auto value = expression(*initializer);
                     if (!value) return fail<bool>(value.error());
                     initial = *value;
                 }
-                emit(o::InitSymbol{*symbol, initial}, declaration.source);
+                emit(o::InitSymbol{*symbol, initial}, origin);
+                return true;
+            };
+            if (pc < source_.code_scopes.size() && source_.code_scopes[pc]) {
+                const auto scope = *source_.code_scopes[pc];
+                if (scope >= source_.typed.scopes.size() ||
+                    source_.typed.scopes[scope].block != source.operand)
+                    return fail<bool>(CompileError::invalid_semantic_ast);
+                for (const auto& planned : source_.typed.scopes[scope].initializations) {
+                    if (planned.omit_default_zero) continue;
+                    auto status = emit_initialization(planned.symbol, planned.initializer,
+                                                      planned.source);
+                    if (!status) return status;
+                }
+            } else for (const auto& declaration : source_.typed.blocks[source.operand].declarations) {
+                auto status = emit_initialization(declaration.symbol,
+                                                  declaration.initializer,
+                                                  declaration.source);
+                if (!status) return status;
             }
             break;
         }
@@ -359,7 +436,7 @@ private:
                 if (!old || values.size() != 1) return fail<bool>(CompileError::invalid_semantic_ast);
                 const auto sum = new_value(o::TypeId{0});
                 emit(o::Binary{sum, single->op == h::AssignOp::add ? o::BinaryOp::add : o::BinaryOp::subtract,
-                               *old, values[0]}, statement.source);
+                               *old, values[0], false}, statement.source);
                 values[0] = sum;
             }
             if (const auto* unpack = std::get_if<h::Unpack>(&statement.node)) {
@@ -402,13 +479,21 @@ private:
             if (source.operand >= source_.typed.statements.size()) return fail<bool>(CompileError::invalid_semantic_ast);
             const auto* call = std::get_if<h::Call>(&source_.typed.statements[source.operand].node);
             if (!call) return fail<bool>(CompileError::invalid_semantic_ast);
-            std::vector<o::ValueId> args;
-            for (auto id : call->arguments) {
-                auto evaluated = expression(id);
-                if (!evaluated) return fail<bool>(evaluated.error());
-                args.push_back(*evaluated);
+            if (!call->arguments.empty())
+                return fail<bool>(CompileError::invalid_semantic_ast);
+            std::vector<o::CallArgument> bindings;
+            for (const auto& binding : call->bindings) {
+                if (const auto* snapshot = std::get_if<h::SnapshotArgument>(&binding)) {
+                    auto evaluated = expression(snapshot->value);
+                    if (!evaluated) return fail<bool>(evaluated.error());
+                    bindings.emplace_back(o::SnapshotArgument{*evaluated});
+                } else {
+                    auto located = place(std::get<h::BorrowArgument>(binding).source);
+                    if (!located) return fail<bool>(located.error());
+                    bindings.emplace_back(o::BorrowArgument{*located});
+                }
             }
-            emit(o::Call{call->procedure, std::move(args)}, at);
+            emit(o::Call{call->procedure, std::move(bindings)}, at);
             break;
         }
         case m::Op::branch_false: {
@@ -440,7 +525,7 @@ private:
 
 OpLowering::Result OpLowering::lower(const m::Program& source) noexcept {
     try {
-        auto verified = implementations::MidVerifier::verify_export(source);
+        auto verified = implementations::MidVerifier::verify_final_export(source);
         if (!verified) return jh::meta::unexpected{verified.error()};
         return Builder{source}.run();
     }

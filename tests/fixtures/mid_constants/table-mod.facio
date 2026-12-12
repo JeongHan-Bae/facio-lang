@@ -1,0 +1,5 @@
+const int tab[3] = [4,5,6];
+output int r;
+r = tab[5 % 3];
+present();
+halt();

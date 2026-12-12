@@ -1,0 +1,9 @@
+input int sample;
+output int result;
+{
+    int a[1];
+    a = [sample; 1];
+    result = a[0];
+}
+present();
+halt();

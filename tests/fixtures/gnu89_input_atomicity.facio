@@ -1,0 +1,8 @@
+input int request[20];
+output int data[20];
+data = request;
+present();
+data[0] += 1;
+data = data;
+present();
+halt();

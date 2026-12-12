@@ -176,9 +176,15 @@ void frozen_target_survives_native_budget_resume() {
 
 void backend_rejects_injected_output_formal() {
     auto compiled = facio::compiler::compile(
-        "output int result; procedure put(into int dst) { dst = 4; } put(result);");
+        "output int result; procedure put(int value, into int dst) { dst = value; } put(4, result);");
     if (!compiled) { tt::expect(false, "valid output call compiles"); return; }
-    compiled->typed.procedures.front().parameter_modes.front() =
+    auto live_formal = std::ranges::find_if(compiled->typed.procedures,
+        [](const auto& procedure) { return !procedure.parameter_modes.empty(); });
+    if (live_formal == compiled->typed.procedures.end()) {
+        tt::expect(false, "the generated call retains its value formal");
+        return;
+    }
+    live_formal->parameter_modes.front() =
         facio::compiler::domain::typed_ir::ParameterMode::into;
     auto rejected = backend::Pipeline{}.generate(*compiled);
     tt::expect(!rejected && rejected.error() == facio::compiler::CompileError::invalid_semantic_ast,

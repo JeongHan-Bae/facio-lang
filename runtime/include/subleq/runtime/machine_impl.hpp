@@ -297,7 +297,14 @@ jh::meta::expected<RunResult, MachineError> Machine::run(std::uint32_t instructi
             pc_ += 3;
             switch (static_cast<ControlTarget>(c)) {
             case ControlTarget::yield: status_ = Status::yielded; break;
-            case ControlTarget::wait_input: status_ = Status::waiting_input; break;
+            case ControlTarget::wait_input:
+                if (pending_input_version_ != latched_input_version_) {
+                    latch_pending_inputs();
+                    status_ = Status::ready;
+                    continue;
+                }
+                status_ = Status::waiting_input;
+                break;
             case ControlTarget::present: {
                 const auto published = publish_frame();
                 if (!published) {

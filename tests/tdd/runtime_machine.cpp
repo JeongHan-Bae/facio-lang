@@ -219,12 +219,17 @@ void input_versions_follow_semantic_boundaries() {
     tiny_test::expect(yielded && yielded->status == subleq::runtime::Status::yielded &&
                       machine.memory()[14] == 9, "present resume latches newer input");
     tiny_test::expect(machine.submit_inputs({{"direction", {10}}}).has_value(), "new input after yield");
-    const auto waiting = machine.run(1);
-    tiny_test::expect(waiting && waiting->status == subleq::runtime::Status::waiting_input &&
-                      machine.memory()[14] == 9, "yield resume does not latch input");
+    const auto zero_after_yield = machine.run(0);
+    tiny_test::expect(zero_after_yield && zero_after_yield->instructions == 0 &&
+                      machine.memory()[14] == 9,
+                      "submitting after yield does not itself latch input");
+    const auto consumed = machine.run(1);
+    tiny_test::expect(consumed && consumed->status == subleq::runtime::Status::budget_exhausted &&
+                      machine.memory()[14] == 10,
+                      "wait_input consumes a pending complete version without a waiting event");
     const auto resumed = machine.run(1);
     tiny_test::expect(resumed && resumed->status == subleq::runtime::Status::frame_ready &&
-                      machine.memory()[14] == 10, "pre-submitted version satisfies wait on resume");
+                      machine.memory()[14] == 10, "execution continues after immediate input consumption");
 }
 
 void invalid_snapshot_preserves_previous_version() {

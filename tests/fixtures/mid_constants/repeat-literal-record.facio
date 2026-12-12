@@ -1,0 +1,10 @@
+struct P { int n; };
+input int sample;
+output int result;
+{
+    int a[2];
+    a = [sample; P { n: 2 }.n];
+    result = a[1];
+}
+present();
+halt();

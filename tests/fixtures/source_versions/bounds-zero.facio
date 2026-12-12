@@ -1,0 +1,6 @@
+input int sample;
+output int result;
+int a[1];
+result = a[sample + 1] / 0;
+present();
+halt();

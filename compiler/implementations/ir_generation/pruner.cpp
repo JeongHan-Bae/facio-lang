@@ -50,6 +50,8 @@ void statement_values(const h::Statement& statement, std::vector<h::ExprId>& pen
         pending.push_back(branch->condition);
     } else if (const auto* loop = std::get_if<h::While>(&statement.node)) {
         pending.push_back(loop->condition);
+    } else if (const auto* loop = std::get_if<h::For>(&statement.node)) {
+        pending.push_back(loop->condition);
     } else if (const auto* returned = std::get_if<h::Return>(&statement.node)) {
         if (returned->value) pending.push_back(*returned->value);
     }
@@ -146,6 +148,13 @@ HighIrPruner::Result HighIrPruner::prune(h::Program&& program) noexcept {
                 if (declaration.initializer)
                     map_value(*declaration.initializer, value_remap, valid);
             }
+        for (auto& scope : program.scopes)
+            for (auto& initialization : scope.initializations) {
+                if (initialization.extent)
+                    map_value(*initialization.extent, value_remap, valid);
+                if (initialization.initializer)
+                    map_value(*initialization.initializer, value_remap, valid);
+            }
         for (auto& place : program.places)
             for (auto& step : place.steps)
                 if (auto* index = std::get_if<h::IndexStep>(&step))
@@ -166,6 +175,8 @@ HighIrPruner::Result HighIrPruner::prune(h::Program&& program) noexcept {
             } else if (auto* branch = std::get_if<h::If>(&node)) {
                 map_value(branch->condition, value_remap, valid);
             } else if (auto* loop = std::get_if<h::While>(&node)) {
+                map_value(loop->condition, value_remap, valid);
+            } else if (auto* loop = std::get_if<h::For>(&node)) {
                 map_value(loop->condition, value_remap, valid);
             } else if (auto* returned = std::get_if<h::Return>(&node)) {
                 if (returned->value) map_value(*returned->value, value_remap, valid);
@@ -210,8 +221,15 @@ HighIrPruner::Result HighIrPruner::prune(h::Program&& program) noexcept {
         for (auto& block : program.blocks)
             for (auto& declaration : block.declarations)
                 map_symbol(declaration.symbol);
-        for (auto& procedure : program.procedures)
+        for (auto& scope : program.scopes) {
+            for (auto& binding : scope.bindings) map_symbol(binding);
+            for (auto& initialization : scope.initializations)
+                map_symbol(initialization.symbol);
+        }
+        for (auto& procedure : program.procedures) {
             for (auto& parameter : procedure.parameters) map_symbol(parameter);
+            procedure.source_formals = procedure.parameters;
+        }
         for (auto& function : program.consteval_functions)
             for (auto& parameter : function.parameters) map_symbol(parameter);
         for (auto& place : program.places) map_symbol(place.root);

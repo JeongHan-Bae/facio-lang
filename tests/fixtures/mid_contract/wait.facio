@@ -1,0 +1,12 @@
+input int sample;
+output int seen;
+
+procedure consume_case(const int v) {
+    yield();
+    wait_input();
+    seen = 10 * v + sample;
+    present();
+}
+
+consume_case(sample);
+halt();

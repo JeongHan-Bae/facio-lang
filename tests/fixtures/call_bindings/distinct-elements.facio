@@ -1,0 +1,18 @@
+struct Pair { int x; int y; };
+input int sample;
+output int seen;
+int cursor;
+procedure update(const Pair v, into int dst) {
+    dst = 5;
+    yield();
+    seen = v.x;
+}
+{
+    Pair a[2];
+    a[0].x = 7;
+    a[1].x = 9;
+    cursor = sample;
+    update(a[1], a[0].x);
+}
+present();
+halt();

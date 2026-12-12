@@ -1,0 +1,10 @@
+struct Pair { int x; int y; };
+struct State { Pair p; int z; };
+State g;
+output int result;
+procedure change() { g.z = 9; }
+procedure use_pair(const Pair v) { change(); result = v.x; }
+g.p.x = 7;
+use_pair(g.p);
+present();
+halt();

@@ -43,7 +43,7 @@ o::Program pair_program(o::BinaryOp operation, OperandMode mode,
         program.operations.push_back({o::LocateRoot{{1}, 1}, {}, {0}});
         program.operations.push_back({o::Read{{1}, {1}}, o::Effect{.reads_state = true}, {0}});
     } else program.operations.push_back({o::Scalar{{1}, {0}, right}, {}, {0}});
-    program.operations.push_back({o::Binary{{2}, operation, {0}, {1}},
+    program.operations.push_back({o::Binary{{2}, operation, {0}, {1}, false},
         o::Effect{.may_trap = may_trap}, {0}});
     program.operations.push_back({o::Halt{}, o::Effect{.terminates = true}, {0}});
     return program;

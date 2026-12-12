@@ -33,7 +33,7 @@ High high(std::string_view text) {
     return facio::compiler::implementations::HighIrGenerator{}.generate(*ast);
 }
 
-void array_list_red_green() {
+void array_list_typing() {
     auto good = high("int values[3] = [1,2,3]; values = [4,5,6];");
     tt::expect(bool(good), "list values match int[3]");
     if (good) {
@@ -51,7 +51,7 @@ void array_list_red_green() {
     tt::expect(!empty && empty.error().code == CompileError::syntax, "empty array value rejected by grammar");
 }
 
-void array_repeat_red_green() {
+void array_repeat_length() {
     auto good = high("int values[3] = [1;3];");
     tt::expect(bool(good), "repeat value matches int[3]");
     if (good) {
@@ -70,7 +70,7 @@ void array_repeat_red_green() {
                "runtime repeat count rejected");
 }
 
-void record_array_red_green() {
+void record_array_construction() {
     auto good = high("struct Board { int bricks[3]; }; Board board = Board { bricks: [1;3] }; "
                      "Board previous; board.bricks = previous.bricks;");
     tt::expect(bool(good), "record array construction and whole-array read accepted");
@@ -94,7 +94,7 @@ void record_array_red_green() {
                "duplicate record field rejected");
 }
 
-void unpack_overlap_red_green() {
+void unpack_overlap_validation() {
     auto good = high("struct Pair { int x; int y; }; Pair p; int a; int b; "
                      "unpack { x:a, y:b } = p;");
     tt::expect(bool(good), "nonoverlapping unpack accepted");
@@ -115,7 +115,7 @@ void unpack_overlap_red_green() {
                "duplicate source field rejected independently");
 }
 
-void dynamic_overlap_red_green() {
+void dynamic_overlap_metadata() {
     auto dynamic = high("struct Pair { int x; int y; }; Pair p; int data[3]; int i; int j; "
                         "unpack { x:data[i], y:data[j] } = p;");
     tt::expect(bool(dynamic), "dynamic target overlap stays representable");
@@ -134,7 +134,7 @@ void dynamic_overlap_red_green() {
                "statically equal indexed targets rejected");
 }
 
-void atomic_assignment_red_green() {
+void atomic_assignment_plan() {
     auto input_write = typed("input int x; x = 1;");
     tt::expect(!input_write && input_write.error().code == CompileError::readonly_target,
                "host input is read-only");
@@ -165,7 +165,7 @@ void atomic_assignment_red_green() {
     }
 }
 
-void trapping_record_red_green() {
+void record_constructor_fault() {
     auto compile_time_trap = typed("struct Board { int bricks[3]; }; "
         "Board board = Board { bricks: [1 / 0; 3] }; ");
     tt::expect(!compile_time_trap && compile_time_trap.error().code == CompileError::constant_trap,
@@ -187,7 +187,7 @@ void trapping_record_red_green() {
     tt::expect(divide && repeat, "division and array construction are both preserved");
 }
 
-void eof_red_green() {
+void implicit_control_exit() {
     auto empty = high(" // only comment\n ");
     auto declarations = high("int x; struct Box { int value; }; Box box;");
     auto procedure = high("procedure f() { int x; } f();");
@@ -199,7 +199,7 @@ void eof_red_green() {
                "procedure fallthrough returns without fabricated statement");
 }
 
-void known_unknown_trap_red_green() {
+void constant_fact_categories() {
     auto arithmetic = typed("const int MIN = -2147483648; "
         "const int WRAP = 2147483647 + 1; "
         "const int Q = -2147483648 / -1; "
@@ -254,7 +254,7 @@ void known_unknown_trap_red_green() {
                "required constant with trap rejected");
 }
 
-void operand_sides_red_green() {
+void asymmetric_operand_position() {
     auto ir = high("int x; x = x - 4; x = 4 - x; x = x / 4; x = 4 / x;");
     tt::expect(ir && ir->entry.size() == 4, "four mixed operator forms reach IR");
     if (!ir || ir->entry.size() != 4) return;
@@ -271,7 +271,7 @@ void operand_sides_red_green() {
     }
 }
 
-void short_circuit_red_green() {
+void short_circuit_fault_metadata() {
     auto ir = high("int data[2]; int i; int guard; bool result; "
                    "result = false && data[i]; result = guard && data[i];");
     tt::expect(ir && ir->entry.size() == 2, "short-circuit cases reach IR");
@@ -287,26 +287,41 @@ void short_circuit_red_green() {
     tt::expect(index, "guarded index operation is preserved for later CFG generation");
 }
 
-void semantic_context_red_green() {
+void recursive_call_diagnostic() {
     auto recursive = typed("procedure f() { f(); } f();");
     tt::expect(!recursive && recursive.error().code == CompileError::recursive_call,
                "direct recursion rejected after call graph analysis");
+}
+
+void parameter_local_duplicate_diagnostic() {
     auto duplicate = typed("procedure f(int x) { int x; } f(1);");
     tt::expect(!duplicate && duplicate.error().code == CompileError::duplicate_name,
                "parameter and outermost local share scope");
+}
+
+void boolean_input_root() {
     auto boolean_root = typed("input bool flag;");
     tt::expect(bool(boolean_root), "boolean Input root binds as a language value");
+}
+
+void break_outside_loop_diagnostic() {
     auto break_outside = typed("break;");
     tt::expect(!break_outside && break_outside.error().code == CompileError::invalid_control,
                "break outside loop rejected");
+}
+
+void unknown_name_diagnostic() {
     auto unknown = typed("int x; x = missing;");
     tt::expect(!unknown && unknown.error().code == CompileError::unknown_name,
                "unbound name rejected");
-    auto legal = high("procedure f(int x) { while (x) { break; } return; } f(1);");
+}
+
+void legal_loop_control() {
+    auto legal = high("procedure f(int x) { while (x) { x -= 1; break; } return; } f(1);");
     tt::expect(bool(legal), "nonrecursive call and loop control accepted");
 }
 
-void aggregate_projection_red_green() {
+void aggregate_projection_fault() {
     auto green = typed("struct Pair { int x; int y; }; "
         "const int N = Pair { x: 3, y: 4 }.x; int data[N];");
     tt::expect(bool(green), "full constant record construction permits field projection");
@@ -331,7 +346,7 @@ void aggregate_projection_red_green() {
     }
 }
 
-void short_circuit_left_risk_red_green() {
+void short_circuit_left_fault() {
     auto runtime = high("struct Pair { int x; int y; }; int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0);");
     tt::expect(bool(runtime), "left record expression and guarded right trap type-check");
@@ -348,7 +363,7 @@ void short_circuit_left_risk_red_green() {
                "short-circuit does not bypass static type checking");
 }
 
-void object_path_overlap_red_green() {
+void nested_path_overlap() {
     auto distinct = high("struct Pair { int x; int y; }; Pair data[3]; int i; int j; "
         "(data[i].x, data[j].y) = (1,2);");
     tt::expect(bool(distinct), "different fields stay disjoint even for equal dynamic indexes");
@@ -367,52 +382,67 @@ void object_path_overlap_red_green() {
 }
 }
 
-template<> struct jh::test::tiny_test::test<"A1 array list">
-    : jh::test::tiny_test::test_definition<"A1 array list", &tests::array_list_red_green> {};
-template<> struct jh::test::tiny_test::test<"A2 array repeat">
-    : jh::test::tiny_test::test_definition<"A2 array repeat", &tests::array_repeat_red_green> {};
-template<> struct jh::test::tiny_test::test<"A3 record array">
-    : jh::test::tiny_test::test_definition<"A3 record array", &tests::record_array_red_green> {};
-template<> struct jh::test::tiny_test::test<"B1 unpack overlap">
-    : jh::test::tiny_test::test_definition<"B1 unpack overlap", &tests::unpack_overlap_red_green> {};
-template<> struct jh::test::tiny_test::test<"B2 dynamic overlap">
-    : jh::test::tiny_test::test_definition<"B2 dynamic overlap", &tests::dynamic_overlap_red_green> {};
-template<> struct jh::test::tiny_test::test<"C1 atomic assignment">
-    : jh::test::tiny_test::test_definition<"C1 atomic assignment", &tests::atomic_assignment_red_green> {};
-template<> struct jh::test::tiny_test::test<"C2 trapping record">
-    : jh::test::tiny_test::test_definition<"C2 trapping record", &tests::trapping_record_red_green> {};
-template<> struct jh::test::tiny_test::test<"D1 natural EOF">
-    : jh::test::tiny_test::test_definition<"D1 natural EOF", &tests::eof_red_green> {};
-template<> struct jh::test::tiny_test::test<"E1 known unknown trap">
-    : jh::test::tiny_test::test_definition<"E1 known unknown trap", &tests::known_unknown_trap_red_green> {};
-template<> struct jh::test::tiny_test::test<"E2 operand sides">
-    : jh::test::tiny_test::test_definition<"E2 operand sides", &tests::operand_sides_red_green> {};
-template<> struct jh::test::tiny_test::test<"E3 short circuit">
-    : jh::test::tiny_test::test_definition<"E3 short circuit", &tests::short_circuit_red_green> {};
-template<> struct jh::test::tiny_test::test<"S1 semantic contexts">
-    : jh::test::tiny_test::test_definition<"S1 semantic contexts", &tests::semantic_context_red_green> {};
-template<> struct jh::test::tiny_test::test<"L1 aggregate projection">
-    : jh::test::tiny_test::test_definition<"L1 aggregate projection", &tests::aggregate_projection_red_green> {};
-template<> struct jh::test::tiny_test::test<"L2 short circuit left">
-    : jh::test::tiny_test::test_definition<"L2 short circuit left", &tests::short_circuit_left_risk_red_green> {};
-template<> struct jh::test::tiny_test::test<"L7 object paths">
-    : jh::test::tiny_test::test_definition<"L7 object paths", &tests::object_path_overlap_red_green> {};
+template<> struct jh::test::tiny_test::test<"array list typing">
+    : jh::test::tiny_test::test_definition<"array list typing", &tests::array_list_typing> {};
+template<> struct jh::test::tiny_test::test<"array repeat length">
+    : jh::test::tiny_test::test_definition<"array repeat length", &tests::array_repeat_length> {};
+template<> struct jh::test::tiny_test::test<"record array construction">
+    : jh::test::tiny_test::test_definition<"record array construction", &tests::record_array_construction> {};
+template<> struct jh::test::tiny_test::test<"unpack target overlap">
+    : jh::test::tiny_test::test_definition<"unpack target overlap", &tests::unpack_overlap_validation> {};
+template<> struct jh::test::tiny_test::test<"dynamic target overlap">
+    : jh::test::tiny_test::test_definition<"dynamic target overlap", &tests::dynamic_overlap_metadata> {};
+template<> struct jh::test::tiny_test::test<"assignment atomicity">
+    : jh::test::tiny_test::test_definition<"assignment atomicity", &tests::atomic_assignment_plan> {};
+template<> struct jh::test::tiny_test::test<"record constructor fault">
+    : jh::test::tiny_test::test_definition<"record constructor fault", &tests::record_constructor_fault> {};
+template<> struct jh::test::tiny_test::test<"implicit control exit">
+    : jh::test::tiny_test::test_definition<"implicit control exit", &tests::implicit_control_exit> {};
+template<> struct jh::test::tiny_test::test<"constant fact categories">
+    : jh::test::tiny_test::test_definition<"constant fact categories", &tests::constant_fact_categories> {};
+template<> struct jh::test::tiny_test::test<"asymmetric operand positions">
+    : jh::test::tiny_test::test_definition<"asymmetric operand positions", &tests::asymmetric_operand_position> {};
+template<> struct jh::test::tiny_test::test<"short-circuit fault metadata">
+    : jh::test::tiny_test::test_definition<"short-circuit fault metadata", &tests::short_circuit_fault_metadata> {};
+template<> struct jh::test::tiny_test::test<"recursive call diagnostic">
+    : jh::test::tiny_test::test_definition<"recursive call diagnostic", &tests::recursive_call_diagnostic> {};
+template<> struct jh::test::tiny_test::test<"parameter local duplicate diagnostic">
+    : jh::test::tiny_test::test_definition<"parameter local duplicate diagnostic", &tests::parameter_local_duplicate_diagnostic> {};
+template<> struct jh::test::tiny_test::test<"boolean input root">
+    : jh::test::tiny_test::test_definition<"boolean input root", &tests::boolean_input_root> {};
+template<> struct jh::test::tiny_test::test<"break outside loop diagnostic">
+    : jh::test::tiny_test::test_definition<"break outside loop diagnostic", &tests::break_outside_loop_diagnostic> {};
+template<> struct jh::test::tiny_test::test<"unknown name diagnostic">
+    : jh::test::tiny_test::test_definition<"unknown name diagnostic", &tests::unknown_name_diagnostic> {};
+template<> struct jh::test::tiny_test::test<"legal loop control">
+    : jh::test::tiny_test::test_definition<"legal loop control", &tests::legal_loop_control> {};
+template<> struct jh::test::tiny_test::test<"aggregate projection fault">
+    : jh::test::tiny_test::test_definition<"aggregate projection fault", &tests::aggregate_projection_fault> {};
+template<> struct jh::test::tiny_test::test<"short-circuit left fault">
+    : jh::test::tiny_test::test_definition<"short-circuit left fault", &tests::short_circuit_left_fault> {};
+template<> struct jh::test::tiny_test::test<"nested object path overlap">
+    : jh::test::tiny_test::test_definition<"nested object path overlap", &tests::nested_path_overlap> {};
 
 template<> struct jh::test::tiny_test::session<"AST IRGen boundaries"> :
     jh::test::tiny_test::session_definition<"AST IRGen boundaries",
-        jh::test::tiny_test::test<"A1 array list">,
-        jh::test::tiny_test::test<"A2 array repeat">,
-        jh::test::tiny_test::test<"A3 record array">,
-        jh::test::tiny_test::test<"B1 unpack overlap">,
-        jh::test::tiny_test::test<"B2 dynamic overlap">,
-        jh::test::tiny_test::test<"C1 atomic assignment">,
-        jh::test::tiny_test::test<"C2 trapping record">,
-        jh::test::tiny_test::test<"D1 natural EOF">,
-        jh::test::tiny_test::test<"E1 known unknown trap">,
-        jh::test::tiny_test::test<"E2 operand sides">,
-        jh::test::tiny_test::test<"E3 short circuit">,
-        jh::test::tiny_test::test<"S1 semantic contexts">,
-        jh::test::tiny_test::test<"L1 aggregate projection">,
-        jh::test::tiny_test::test<"L2 short circuit left">,
-        jh::test::tiny_test::test<"L7 object paths">> {};
+        jh::test::tiny_test::test<"array list typing">,
+        jh::test::tiny_test::test<"array repeat length">,
+        jh::test::tiny_test::test<"record array construction">,
+        jh::test::tiny_test::test<"unpack target overlap">,
+        jh::test::tiny_test::test<"dynamic target overlap">,
+        jh::test::tiny_test::test<"assignment atomicity">,
+        jh::test::tiny_test::test<"record constructor fault">,
+        jh::test::tiny_test::test<"implicit control exit">,
+        jh::test::tiny_test::test<"constant fact categories">,
+        jh::test::tiny_test::test<"asymmetric operand positions">,
+        jh::test::tiny_test::test<"short-circuit fault metadata">,
+        jh::test::tiny_test::test<"recursive call diagnostic">,
+        jh::test::tiny_test::test<"parameter local duplicate diagnostic">,
+        jh::test::tiny_test::test<"boolean input root">,
+        jh::test::tiny_test::test<"break outside loop diagnostic">,
+        jh::test::tiny_test::test<"unknown name diagnostic">,
+        jh::test::tiny_test::test<"legal loop control">,
+        jh::test::tiny_test::test<"aggregate projection fault">,
+        jh::test::tiny_test::test<"short-circuit left fault">,
+        jh::test::tiny_test::test<"nested object path overlap">> {};
 namespace tests { [[maybe_unused]] const tt::session<"AST IRGen boundaries"> registered{}; }

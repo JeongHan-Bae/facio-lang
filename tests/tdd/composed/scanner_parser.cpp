@@ -43,7 +43,7 @@ void parse_file(const char* path, bool breakout) {
     }
     for (const auto& expression : parsed->expressions)
         saw_record |= std::holds_alternative<ast::RecordLiteral>(expression.node);
-    tt::expect(saw_unpack && saw_record, "math review value forms retained");
+    tt::expect(saw_unpack && saw_record, "aggregate motion value forms retained");
     tt::expect(breakout ? saw_if : saw_parallel, "fixture-specific control or parallel form retained");
     tt::expect(unpack_node && unpack_node->bindings.size() == 2 &&
                unpack_node->bindings[0].field == "position" &&
@@ -65,7 +65,7 @@ void parse_file(const char* path, bool breakout) {
                structure->source.end > structure->source.begin, "AST source span retained");
 }
 
-void math_review() { parse_file(SUBLEQ_MATH_FIXTURE, false); }
+void aggregate_motion() { parse_file(FACIO_AGGREGATE_MOTION_FIXTURE, false); }
 void breakout_sketch() { parse_file(SUBLEQ_BREAKOUT_FIXTURE, true); }
 
 void constant_forms_and_lifetime() {
@@ -79,7 +79,7 @@ void constant_forms_and_lifetime() {
         if (!program) return std::nullopt;
         return std::move(*program);
     }();
-    tt::expect(parsed && parsed->entry.size() == 5, "five math review multiplication forms parse");
+    tt::expect(parsed && parsed->entry.size() == 5, "five aggregate motion multiplication forms parse");
     if (!parsed || parsed->entry.size() != 5 || parsed->globals.empty()) return;
     for (std::size_t i = 0; i < 5; ++i) {
         const auto* assignment = std::get_if<ast::Assignment>(&parsed->statements[parsed->entry[i]].node);
@@ -224,8 +224,8 @@ void consteval_source_round_trip() {
 }
 }
 
-template<> struct jh::test::tiny_test::test<"math review source"> :
-    jh::test::tiny_test::test_definition<"math review source", &tests::math_review> {};
+template<> struct jh::test::tiny_test::test<"aggregate motion source"> :
+    jh::test::tiny_test::test_definition<"aggregate motion source", &tests::aggregate_motion> {};
 template<> struct jh::test::tiny_test::test<"breakout sketch source"> :
     jh::test::tiny_test::test_definition<"breakout sketch source", &tests::breakout_sketch> {};
 template<> struct jh::test::tiny_test::test<"constant raw forms"> :
@@ -242,7 +242,7 @@ template<> struct jh::test::tiny_test::test<"consteval scanner parser"> :
     jh::test::tiny_test::test_definition<"consteval scanner parser", &tests::consteval_source_round_trip> {};
 template<> struct jh::test::tiny_test::session<"scanner parser composed"> :
     jh::test::tiny_test::session_definition<"scanner parser composed",
-        jh::test::tiny_test::test<"math review source">,
+        jh::test::tiny_test::test<"aggregate motion source">,
         jh::test::tiny_test::test<"breakout sketch source">,
         jh::test::tiny_test::test<"constant raw forms">,
         jh::test::tiny_test::test<"record field order">,

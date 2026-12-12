@@ -5,6 +5,7 @@
 #include <facio/compiler/compiler.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace facio::compiler::backends::subleq_target {
@@ -21,6 +22,7 @@ struct TypeLayout {
 struct MachineLayout {
     std::vector<TypeLayout> types;
     std::vector<std::uint32_t> symbols;
+    std::vector<std::optional<std::uint32_t>> formal_binding_addresses;
     std::vector<std::uint32_t> values;
     std::vector<std::uint32_t> places;
     std::vector<std::uint32_t> procedure_returns;

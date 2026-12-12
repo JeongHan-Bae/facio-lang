@@ -1,8 +1,10 @@
 #include "mid_lowering.hpp"
+#include "mid_control_flow.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <new>
+#include <optional>
 #include <utility>
 
 namespace facio::compiler::implementations {
@@ -48,13 +50,17 @@ public:
             };
         }
         for (auto id : output_.typed.entry) {
+            if (!output_.typed.scopes.empty()) current_scope_ = 0;
             auto status = statement(id);
             if (!status) return fail<m::Program>(status.error());
         }
+        if (!output_.typed.scopes.empty()) current_scope_ = 0;
         emit(m::Op::halt);
         output_.procedure_entry.resize(output_.typed.procedures.size());
         for (std::size_t i = 0; i < output_.typed.procedures.size(); ++i) {
             output_.procedure_entry[i] = pc();
+            ActiveScope owner_scope{current_scope_,
+                block_scope(output_.typed.procedures[i].body)};
             auto status = block(output_.typed.procedures[i].body);
             if (!status) return fail<m::Program>(status.error());
             emit(m::Op::return_void);
@@ -63,18 +69,39 @@ public:
         output_.consteval_entry.reserve(output_.typed.consteval_functions.size());
         for (const auto& function : output_.typed.consteval_functions) {
             output_.consteval_entry.push_back(pc());
+            ActiveScope owner_scope{current_scope_, block_scope(function.body)};
             auto status = block(function.body);
             if (!status) return fail<m::Program>(status.error());
             emit(m::Op::missing_return);
         }
+        auto blocks = MidControlFlow::derive(output_);
+        if (!blocks) return fail<m::Program>(blocks.error());
+        output_.blocks = std::move(*blocks);
         return std::move(output_);
     }
 
 private:
-    struct Loop { std::uint32_t condition; std::vector<std::uint32_t> exits; };
+    class ActiveScope {
+    public:
+        ActiveScope(std::optional<domain::scope::ScopeId>& current,
+                    std::optional<domain::scope::ScopeId> next)
+            : current_(current), previous_(current) { current_ = next; }
+        ActiveScope(const ActiveScope&) = delete;
+        ActiveScope& operator=(const ActiveScope&) = delete;
+        ~ActiveScope() { current_ = previous_; }
+    private:
+        std::optional<domain::scope::ScopeId>& current_;
+        std::optional<domain::scope::ScopeId> previous_;
+    };
+    struct Loop {
+        std::optional<std::uint32_t> continue_target;
+        std::vector<std::uint32_t> exits;
+        std::vector<std::uint32_t> continues;
+    };
     m::Program output_;
     std::vector<Loop> loops_;
     bool compile_time_ = false;
+    std::optional<domain::scope::ScopeId> current_scope_;
 
     Result<m::ConstantValue> static_constant(h::TypeId id,
                                               const std::vector<std::int32_t>& cells,
@@ -110,11 +137,26 @@ private:
         return compile_time_ ? output_.consteval_code : output_.code;
     }
 
+    [[nodiscard]] std::vector<std::optional<domain::scope::ScopeId>>& code_scopes() {
+        return compile_time_ ? output_.consteval_code_scopes : output_.code_scopes;
+    }
+
+    [[nodiscard]] std::optional<domain::scope::ScopeId> block_scope(h::BlockId id) const {
+        return id < output_.typed.block_scopes.size()
+            ? output_.typed.block_scopes[id] : std::nullopt;
+    }
+
+    [[nodiscard]] std::optional<domain::scope::ScopeId> statement_scope(h::StmtId id) const {
+        return id < output_.typed.statement_scopes.size()
+            ? output_.typed.statement_scopes[id] : std::nullopt;
+    }
+
     [[nodiscard]] std::uint32_t pc() const { return static_cast<std::uint32_t>(code().size()); }
     std::uint32_t emit(m::Op op, std::uint32_t operand = 0,
                        domain::SourceSpan origin = {}) {
         const auto at = pc();
         code().push_back({op, operand, 0, origin});
+        code_scopes().push_back(current_scope_);
         return at;
     }
 
@@ -297,10 +339,15 @@ private:
             }
             if (const auto* branch = std::get_if<h::If>(&stmt.node)) {
                 if (!expr_ok(branch->condition) || !block_ok(branch->then_block) ||
+                    (branch->header_block && !block_ok(*branch->header_block)) ||
                     (branch->else_branch && !stmt_ok(*branch->else_branch)))
                     return fail<bool>(CompileError::invalid_semantic_ast);
             } else if (const auto* loop = std::get_if<h::While>(&stmt.node)) {
                 if (!expr_ok(loop->condition) || !block_ok(loop->body))
+                    return fail<bool>(CompileError::invalid_semantic_ast);
+            } else if (const auto* loop = std::get_if<h::For>(&stmt.node)) {
+                if (!block_ok(loop->header_block) || !expr_ok(loop->condition) ||
+                    !stmt_ok(loop->step) || !block_ok(loop->body))
                     return fail<bool>(CompileError::invalid_semantic_ast);
             } else if (const auto* inner = std::get_if<h::BlockStatement>(&stmt.node)) {
                 if (!block_ok(inner->block)) return fail<bool>(CompileError::invalid_semantic_ast);
@@ -328,6 +375,7 @@ private:
 
     Result<bool> block(h::BlockId id) {
         if (id >= output_.typed.blocks.size()) return fail<bool>(CompileError::invalid_semantic_ast);
+        ActiveScope active{current_scope_, block_scope(id)};
         const auto& source = output_.typed.blocks[id];
         emit(m::Op::enter_block, id, source.source);
         for (auto stmt : source.statements) {
@@ -339,6 +387,7 @@ private:
 
     Result<bool> statement(h::StmtId id) {
         if (id >= output_.typed.statements.size()) return fail<bool>(CompileError::invalid_semantic_ast);
+        ActiveScope active{current_scope_, statement_scope(id)};
         const auto& stmt = output_.typed.statements[id];
         if (std::holds_alternative<h::Assign>(stmt.node) ||
             std::holds_alternative<h::ParallelAssign>(stmt.node) ||
@@ -358,6 +407,15 @@ private:
             }
             emit(op, 0, stmt.source);
         } else if (const auto* branch = std::get_if<h::If>(&stmt.node)) {
+            if (branch->header_block) {
+                auto header = block(*branch->header_block);
+                if (!header) return header;
+            }
+            std::optional<ActiveScope> header_scope;
+            if (branch->header_block &&
+                id < output_.typed.statement_header_scopes.size())
+                header_scope.emplace(current_scope_,
+                    output_.typed.statement_header_scopes[id]);
             const auto skip = emit(m::Op::branch_false, branch->condition, stmt.source);
             auto body = block(branch->then_block);
             if (!body) return body;
@@ -371,9 +429,34 @@ private:
         } else if (const auto* loop = std::get_if<h::While>(&stmt.node)) {
             const auto condition = pc();
             const auto exit = emit(m::Op::branch_false, loop->condition, stmt.source);
-            loops_.push_back({condition, {}});
+            loops_.push_back({condition, {}, {}});
             auto body = block(loop->body);
             if (!body) return body;
+            const auto exits = std::move(loops_.back().exits);
+            loops_.pop_back();
+            const auto back = emit(m::Op::jump, 0, stmt.source);
+            code()[back].target = condition;
+            code()[exit].target = pc();
+            for (auto fixup : exits) code()[fixup].target = pc();
+        } else if (const auto* loop = std::get_if<h::For>(&stmt.node)) {
+            auto header = block(loop->header_block);
+            if (!header) return header;
+            ActiveScope header_scope{current_scope_,
+                id < output_.typed.statement_header_scopes.size()
+                    ? output_.typed.statement_header_scopes[id] : std::nullopt};
+            const auto condition = pc();
+            const auto exit = emit(m::Op::branch_false, loop->condition, stmt.source);
+            loops_.push_back({std::nullopt, {}, {}});
+            ActiveScope iteration_scope{current_scope_,
+                id < output_.typed.statement_iteration_scopes.size()
+                    ? output_.typed.statement_iteration_scopes[id] : std::nullopt};
+            auto body = block(loop->body);
+            if (!body) return body;
+            const auto step_target = pc();
+            for (auto fixup : loops_.back().continues)
+                code()[fixup].target = step_target;
+            auto step = statement(loop->step);
+            if (!step) return step;
             const auto exits = std::move(loops_.back().exits);
             loops_.pop_back();
             const auto back = emit(m::Op::jump, 0, stmt.source);
@@ -385,7 +468,10 @@ private:
             loops_.back().exits.push_back(emit(m::Op::jump, 0, stmt.source));
         } else if (std::holds_alternative<h::Continue>(stmt.node)) {
             if (loops_.empty()) return fail<bool>(CompileError::invalid_semantic_ast);
-            code()[emit(m::Op::jump, 0, stmt.source)].target = loops_.back().condition;
+            const auto jump = emit(m::Op::jump, 0, stmt.source);
+            if (!loops_.back().continue_target)
+                loops_.back().continues.push_back(jump);
+            else code()[jump].target = *loops_.back().continue_target;
         } else if (std::holds_alternative<h::Return>(stmt.node)) {
             const auto& returned = std::get<h::Return>(stmt.node);
             emit(returned.value ? m::Op::return_value : m::Op::return_void,

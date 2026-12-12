@@ -1,4 +1,5 @@
 #include "semantic_compactor.hpp"
+#include "../semantic_ast/scope_graph.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -73,6 +74,8 @@ public:
         for (const auto& item : source_.syntax.top_level_items)
             if (item.kind != a::TopLevelKind::template_decl)
                 output_.syntax.top_level_items.push_back(item);
+        auto scopes = ScopeGraph::populate(output_);
+        if (!scopes) return fail<s::Program>(scopes.error());
         return std::move(output_);
     }
 
@@ -287,6 +290,9 @@ private:
         statement_map_[id.value] = next;
         output_.syntax.statements.push_back(source_.syntax.statements[id]);
         output_.statements.push_back(source_.statements[id.value]);
+        output_.statement_header_symbols.push_back(
+            id.value < source_.statement_header_symbols.size()
+                ? source_.statement_header_symbols[id.value] : std::nullopt);
         auto copied = source_.syntax.statements[id];
         if (auto* assign = std::get_if<a::Assignment>(&copied.node)) {
             auto place = map_place(assign->target);
@@ -327,6 +333,10 @@ private:
                 argument.value = *mapped;
             }
         } else if (auto* branch = std::get_if<a::If>(&copied.node)) {
+            if (branch->header) {
+                auto header = map_variable(*branch->header);
+                if (!header) return fail<a::StmtId>(header.error());
+            }
             auto condition = map_expression(branch->condition);
             if (!condition) return fail<a::StmtId>(condition.error());
             auto then_block = map_block(branch->then_block);
@@ -345,6 +355,18 @@ private:
             if (!body) return fail<a::StmtId>(body.error());
             loop->condition = *condition;
             loop->body = *body;
+        } else if (auto* loop = std::get_if<a::For>(&copied.node)) {
+            auto header = map_variable(loop->header);
+            if (!header) return fail<a::StmtId>(header.error());
+            auto condition = map_expression(loop->condition);
+            if (!condition) return fail<a::StmtId>(condition.error());
+            auto body = map_block(loop->body);
+            if (!body) return fail<a::StmtId>(body.error());
+            auto step = map_statement(loop->step);
+            if (!step) return fail<a::StmtId>(step.error());
+            loop->condition = *condition;
+            loop->body = *body;
+            loop->step = *step;
         } else if (auto* returned = std::get_if<a::Return>(&copied.node)) {
             if (returned->value) {
                 auto value = map_expression(*returned->value);

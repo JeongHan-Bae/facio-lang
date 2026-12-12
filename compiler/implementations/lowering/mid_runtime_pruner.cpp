@@ -49,8 +49,8 @@ bool map_id(T& id, const std::vector<std::uint32_t>& mapping) {
 
 class Pruner {
 public:
-    explicit Pruner(m::Program& program)
-        : program_(program),
+    explicit Pruner(m::Program& program, bool exported = false)
+        : program_(program), exported_(exported),
           values_(program.typed.values.size()),
           places_(program.typed.places.size()),
           statements_(program.typed.statements.size()),
@@ -58,6 +58,11 @@ public:
           symbols_(program.typed.symbols.size()) {}
 
     [[nodiscard]] MidRuntimePruner::Result run() {
+        if (exported_) {
+            program_.typed.entry.clear();
+            for (auto& block : program_.typed.blocks) block.statements.clear();
+            for (auto& scope : program_.typed.scopes) scope.statement.reset();
+        }
         if (program_.value_flows.size() != values_.size() ||
             program_.constants.size() != symbols_.size() ||
             !program_.consteval_code.empty() ||
@@ -107,11 +112,37 @@ public:
             for (const auto place : check.places)
                 if (!mark_place(place, 0))
                     return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+        if (exported_) {
+            for (const auto& procedure : program_.typed.procedures)
+                for (const auto formal : procedure.source_formals)
+                    if (!mark_symbol(formal))
+                        return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+            for (const auto& scope : program_.typed.scopes) {
+                if (scope.block && !mark_block(*scope.block, 0))
+                    return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                for (const auto symbol : scope.bindings)
+                    if (!mark_symbol(symbol))
+                        return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                for (const auto& initialization : scope.initializations) {
+                    if (!mark_symbol(initialization.symbol) ||
+                        (initialization.extent && !mark_value(*initialization.extent, 0)) ||
+                        (initialization.initializer && !mark_value(*initialization.initializer, 0)))
+                        return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                }
+                for (const auto& binding : scope.generated_bindings)
+                    if (!mark_symbol(binding.formal) ||
+                        !mark_place(binding.place, 0) ||
+                        !mark_statement(binding.source_call, 0) ||
+                        !mark_statement(binding.nested_call, 0))
+                        return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+            }
+        }
         return compact_and_remap();
     }
 
 private:
     m::Program& program_;
+    bool exported_;
     std::vector<std::uint8_t> values_;
     std::vector<std::uint8_t> places_;
     std::vector<std::uint8_t> statements_;
@@ -154,6 +185,11 @@ private:
                 valid &= child(element);
         } else if (const auto* repeat = std::get_if<h::ConstructArrayRepeat>(&node)) {
             valid = child(repeat->value) && child(repeat->count);
+        } else if (const auto* projected = std::get_if<h::ProjectedRead>(&node)) {
+            valid = mark_symbol(projected->root);
+            for (const auto& step : projected->steps)
+                if (const auto* index = std::get_if<h::IndexStep>(&step))
+                    valid &= child(index->index);
         } else if (std::holds_alternative<h::ConstevalCall>(node) ||
                    std::holds_alternative<h::ZeroValue>(node)) {
             valid = false;
@@ -215,16 +251,29 @@ private:
             valid &= call->procedure < program_.typed.procedures.size();
             for (const auto argument : call->arguments)
                 valid &= mark_value(argument, depth + 1);
+            for (const auto& binding : call->bindings) {
+                if (const auto* snapshot = std::get_if<h::SnapshotArgument>(&binding))
+                    valid &= mark_value(snapshot->value, depth + 1);
+                else
+                    valid &= mark_place(std::get<h::BorrowArgument>(binding).source, depth + 1);
+            }
             for (const auto& actual : call->output_actuals)
                 if (actual) valid &= mark_place(*actual, depth + 1);
         } else if (const auto* branch = std::get_if<h::If>(&node)) {
             valid &= mark_value(branch->condition, depth + 1);
+            if (branch->header_block)
+                valid &= mark_block(*branch->header_block, depth + 1);
             valid &= mark_block(branch->then_block, depth + 1);
             if (branch->else_branch)
                 valid &= mark_statement(*branch->else_branch, depth + 1);
         } else if (const auto* loop = std::get_if<h::While>(&node)) {
             valid &= mark_value(loop->condition, depth + 1);
             valid &= mark_block(loop->body, depth + 1);
+        } else if (const auto* loop = std::get_if<h::For>(&node)) {
+            valid &= mark_block(loop->header_block, depth + 1);
+            valid &= mark_value(loop->condition, depth + 1);
+            valid &= mark_block(loop->body, depth + 1);
+            valid &= mark_statement(loop->step, depth + 1);
         } else if (const auto* returned = std::get_if<h::Return>(&node)) {
             if (returned->value)
                 valid &= mark_value(*returned->value, depth + 1);
@@ -255,6 +304,16 @@ private:
 };
 
 MidRuntimePruner::Result Pruner::compact_and_remap() {
+    std::vector<std::uint8_t> scope_live(program_.typed.scopes.size());
+    for (std::size_t id = 0; id < scope_live.size(); ++id)
+        if (program_.typed.scopes[id].owner_kind !=
+            domain::scope::OwnerKind::consteval_function)
+            scope_live[id] = 2;
+    compact_aligned(program_.typed.block_scopes, blocks_);
+    compact_aligned(program_.typed.statement_scopes, statements_);
+    compact_aligned(program_.typed.statement_header_scopes, statements_);
+    compact_aligned(program_.typed.statement_iteration_scopes, statements_);
+    const auto scope_map = compact(program_.typed.scopes, scope_live);
     compact_aligned(program_.value_flows, values_);
     compact_aligned(program_.constants, symbols_);
     const auto value_map = compact(program_.typed.values, values_);
@@ -288,6 +347,11 @@ MidRuntimePruner::Result Pruner::compact_and_remap() {
         } else if (auto* repeat = std::get_if<h::ConstructArrayRepeat>(&node)) {
             valid &= map_id(repeat->value, value_map);
             valid &= map_id(repeat->count, value_map);
+        } else if (auto* projected = std::get_if<h::ProjectedRead>(&node)) {
+            valid &= map_id(projected->root, symbol_map);
+            for (auto& step : projected->steps)
+                if (auto* index = std::get_if<h::IndexStep>(&step))
+                    valid &= map_id(index->index, value_map);
         } else if (std::holds_alternative<h::ConstevalCall>(node) ||
                    std::holds_alternative<h::ZeroValue>(node)) {
             valid = false;
@@ -322,15 +386,28 @@ MidRuntimePruner::Result Pruner::compact_and_remap() {
         } else if (auto* call = std::get_if<h::Call>(&node)) {
             for (auto& argument : call->arguments)
                 valid &= map_id(argument, value_map);
+            for (auto& binding : call->bindings) {
+                if (auto* snapshot = std::get_if<h::SnapshotArgument>(&binding))
+                    valid &= map_id(snapshot->value, value_map);
+                else
+                    valid &= map_id(std::get<h::BorrowArgument>(binding).source, place_map);
+            }
             for (auto& actual : call->output_actuals)
                 if (actual) valid &= map_id(*actual, place_map);
         } else if (auto* branch = std::get_if<h::If>(&node)) {
             valid &= map_id(branch->condition, value_map);
+            if (branch->header_block)
+                valid &= map_id(*branch->header_block, block_map);
             valid &= map_id(branch->then_block, block_map);
             if (branch->else_branch)
                 valid &= map_id(*branch->else_branch, statement_map);
         } else if (auto* loop = std::get_if<h::While>(&node)) {
             valid &= map_id(loop->condition, value_map);
+            valid &= map_id(loop->body, block_map);
+        } else if (auto* loop = std::get_if<h::For>(&node)) {
+            valid &= map_id(loop->header_block, block_map);
+            valid &= map_id(loop->condition, value_map);
+            valid &= map_id(loop->step, statement_map);
             valid &= map_id(loop->body, block_map);
         } else if (auto* returned = std::get_if<h::Return>(&node)) {
             if (returned->value)
@@ -363,7 +440,37 @@ MidRuntimePruner::Result Pruner::compact_and_remap() {
         valid &= map_id(procedure.body, block_map);
         for (auto& parameter : procedure.parameters)
             valid &= map_id(parameter, symbol_map);
+        for (auto& formal : procedure.source_formals)
+            valid &= map_id(formal, symbol_map);
     }
+    for (auto& scope : program_.typed.scopes) {
+        if (scope.parent) valid &= map_id(*scope.parent, scope_map);
+        for (auto& child : scope.children) valid &= map_id(child, scope_map);
+        if (scope.block) valid &= map_id(*scope.block, block_map);
+        if (scope.statement) valid &= map_id(*scope.statement, statement_map);
+        for (auto& binding : scope.bindings) valid &= map_id(binding, symbol_map);
+        for (auto& initialization : scope.initializations) {
+            valid &= map_id(initialization.symbol, symbol_map);
+            if (initialization.extent)
+                valid &= map_id(*initialization.extent, value_map);
+            if (initialization.initializer)
+                valid &= map_id(*initialization.initializer, value_map);
+        }
+        for (auto& binding : scope.generated_bindings) {
+            valid &= map_id(binding.formal, symbol_map);
+            valid &= map_id(binding.place, place_map);
+            valid &= map_id(binding.source_call, statement_map);
+            valid &= map_id(binding.nested_call, statement_map);
+        }
+    }
+    for (auto& scope : program_.typed.block_scopes)
+        if (scope) valid &= map_id(*scope, scope_map);
+    for (auto& scope : program_.typed.statement_scopes)
+        if (scope) valid &= map_id(*scope, scope_map);
+    for (auto& scope : program_.typed.statement_header_scopes)
+        if (scope) valid &= map_id(*scope, scope_map);
+    for (auto& scope : program_.typed.statement_iteration_scopes)
+        if (scope) valid &= map_id(*scope, scope_map);
     for (auto& instruction : program_.code) {
         switch (instruction.op) {
         case m::Op::enter_block:
@@ -453,6 +560,16 @@ MidRuntimePruner::Result Pruner::compact_and_remap() {
 MidRuntimePruner::Result MidRuntimePruner::prune(m::Program& program) noexcept {
     try {
         return Pruner{program}.run();
+    } catch (const std::bad_alloc&) {
+        return jh::meta::unexpected{CompileError::out_of_memory};
+    } catch (...) {
+        return jh::meta::unexpected{CompileError::internal_error};
+    }
+}
+
+MidRuntimePruner::Result MidRuntimePruner::prune_export(m::Program& program) noexcept {
+    try {
+        return Pruner{program, true}.run();
     } catch (const std::bad_alloc&) {
         return jh::meta::unexpected{CompileError::out_of_memory};
     } catch (...) {

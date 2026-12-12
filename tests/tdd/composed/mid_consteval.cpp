@@ -106,7 +106,7 @@ void finite_resources_and_bounds() {
                    result.error().origin.end > result.error().origin.begin,
                    "compile-time indexed write reports bounds error with SourceOrigin");
     }
-    auto loop = middle("consteval function int forever() { while (true) { } return 0; }");
+    auto loop = middle("consteval function int forever() { int n; while (true) { n += 1; } return n; }");
     tt::expect(bool(loop), "unbounded loop fixture reaches Mid IR");
     if (loop) {
         auto result = impl::MidExecutor::evaluate_consteval(*loop, 0, {},

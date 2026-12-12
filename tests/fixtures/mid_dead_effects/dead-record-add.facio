@@ -1,0 +1,10 @@
+struct Pair { int q; int r; };
+input int sample;
+output int seen;
+{
+    Pair x;
+    x = Pair {q: sample + 4, r: 0};
+    seen = sample;
+}
+present();
+halt();

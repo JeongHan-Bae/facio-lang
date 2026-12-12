@@ -324,6 +324,27 @@ std::vector<TemplateFormalScope> template_formal_scopes(const TokenSequence& tok
     return scopes;
 }
 
+std::optional<std::size_t> template_use_close(const TokenSequence& tokens,
+                                              std::size_t open) {
+    std::size_t angles = 1;
+    std::size_t parentheses = 0;
+    for (std::size_t i = open + 1; i < tokens.size(); ++i) {
+        const auto kind = tokens[i].kind;
+        if (kind == TokenKind::left_paren) ++parentheses;
+        else if (kind == TokenKind::right_paren) {
+            if (parentheses == 0) return std::nullopt;
+            --parentheses;
+        } else if (parentheses == 0) {
+            if (kind == TokenKind::less || kind == TokenKind::template_less ||
+                kind == TokenKind::type_template_less) ++angles;
+            if (kind == TokenKind::greater && --angles == 0) return i;
+            if (kind == TokenKind::semicolon || kind == TokenKind::end)
+                return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
 TokenSequence classify_template_uses(const TokenSequence& source) {
     // The marker is parser-private: IDENT '<' may start either a template-id
     // or a comparison. Declared template names lose that role when shadowed.
@@ -366,7 +387,10 @@ TokenSequence classify_template_uses(const TokenSequence& source) {
             if (scope.begin <= i && i < scope.end && scope.names.contains(tokens[i - 1].lexeme))
                 shadowed = true;
         if (shadowed) continue;
-        tokens[i].kind = TokenKind::template_less;
+        const auto close = template_use_close(tokens, i);
+        tokens[i].kind = close && *close + 1 < tokens.size() &&
+            tokens[*close + 1].kind == TokenKind::identifier
+            ? TokenKind::type_template_less : TokenKind::template_less;
     }
     return tokens;
 }
@@ -389,7 +413,8 @@ ports::ParseResult BisonParser::parse(const domain::TokenSequence& tokens) noexc
         }
         if (i + 1 < tokens.size() &&
             (token.kind == domain::TokenKind::end || token.kind == domain::TokenKind::invalid ||
-             token.kind == domain::TokenKind::template_less))
+             token.kind == domain::TokenKind::template_less ||
+             token.kind == domain::TokenKind::type_template_less))
             return CompileFailure{CompileError::syntax, token.source, {}};
         prior_end = token.source.end;
     }

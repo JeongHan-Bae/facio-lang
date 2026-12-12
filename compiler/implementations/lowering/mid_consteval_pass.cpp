@@ -327,11 +327,10 @@ MidConstantAnalysis::Result MidConstantAnalysis::analyze(const m::Program& progr
                         program.typed.symbols[declaration.symbol].type)
                         return jh::meta::unexpected{CompileError::type_mismatch};
                     const auto& symbol = program.typed.symbols[declaration.symbol];
-                    const bool pending_constant = symbol.kind == h::SymbolKind::constant &&
-                        !symbol.static_cells &&
+                    const bool pending_global = !symbol.static_cells &&
                         (declaration.symbol >= program.constants.size() ||
                          !program.constants[declaration.symbol]);
-                    if (*category == ConstClass::required_consteval || pending_constant)
+                    if (*category == ConstClass::required_consteval || pending_global)
                         plan.requests.push_back({declaration.symbol, *declaration.initializer});
                 }
                 if (program.typed.symbols[declaration.symbol].kind == h::SymbolKind::constant)
@@ -423,7 +422,13 @@ MidConstevalSimplifier::Result MidConstevalSimplifier::simplify(
             return jh::meta::unexpected{CompileError::invalid_semantic_ast};
         found->initializer.reset();
     }
+    for (auto& declaration : program.typed.globals)
+        if (declaration.initializer &&
+            declaration.symbol < program.constants.size() &&
+            program.constants[declaration.symbol])
+            declaration.initializer.reset();
     program.consteval_code.clear();
+    program.consteval_code_scopes.clear();
     program.consteval_entry.clear();
     program.typed.consteval_functions.clear();
     return MidRuntimePruner::prune(program);

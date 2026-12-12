@@ -106,6 +106,8 @@ struct Parameter {
     SourceSpan source;
     std::optional<ExprId> extent = std::nullopt;
     ParameterMode mode = ParameterMode::value;
+    bool declared_const = false;
+    std::optional<SourceSpan> const_source = std::nullopt;
 };
 struct ConstevalFunction {
     TypeRef result_type;
@@ -142,14 +144,16 @@ struct If {
     ExprId condition;
     BlockId then_block;
     std::optional<StmtId> else_branch;
+    std::optional<VariableDecl> header = std::nullopt;
 };
 struct While { ExprId condition; BlockId body; };
+struct For { VariableDecl header; ExprId condition; StmtId step; BlockId body; };
 struct Return { std::optional<ExprId> value = std::nullopt; };
 struct Break {};
 struct Continue {};
 struct BlockStatement { BlockId block; };
 using StmtNode = std::variant<Assignment, ParallelAssignment, Unpack, Call,
-                              IntrinsicCall, If, While, Return, Break, Continue,
+                              IntrinsicCall, If, While, For, Return, Break, Continue,
                               BlockStatement>;
 struct Statement { StmtNode node; SourceSpan source; };
 struct Block { std::vector<LocalDecl> declarations; std::vector<StmtId> statements; SourceSpan source; };

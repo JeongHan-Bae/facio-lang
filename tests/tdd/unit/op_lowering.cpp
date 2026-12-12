@@ -52,7 +52,12 @@ void direct_mid_short_circuit() {
     mid.code = {{facio::compiler::domain::mid_ir::Op::branch_false, 5, 0, {1, 7}},
                 {facio::compiler::domain::mid_ir::Op::present, 0, 0, {8, 17}},
                 {facio::compiler::domain::mid_ir::Op::halt, 0, 0, {17, 17}}};
+    mid.code_scopes.resize(mid.code.size());
     mid.code[0].target = 2;
+    auto blocks = facio::compiler::implementations::MidControlFlow::derive(mid);
+    tt::expect(bool(blocks), "short-circuit fixture has a valid control graph");
+    if (!blocks) return;
+    mid.blocks = std::move(*blocks);
     auto lowered = backend::OpLowering::lower(mid);
     tt::expect(bool(lowered) && bool(backend::OpVerifier{}.verify(*lowered)),
                "hand-built Mid condition with logical-and lowers to valid OpIR");

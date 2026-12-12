@@ -19,6 +19,7 @@ void all_keywords_and_prefixes() {
         std::pair{"output", TokenKind::output_kw}, std::pair{"struct", TokenKind::struct_kw},
         std::pair{"procedure", TokenKind::procedure_kw}, std::pair{"if", TokenKind::if_kw},
         std::pair{"else", TokenKind::else_kw}, std::pair{"while", TokenKind::while_kw},
+        std::pair{"for", TokenKind::for_kw},
         std::pair{"return", TokenKind::return_kw}, std::pair{"break", TokenKind::break_kw},
         std::pair{"continue", TokenKind::continue_kw}, std::pair{"unpack", TokenKind::unpack_kw},
         std::pair{"true", TokenKind::true_kw}, std::pair{"false", TokenKind::false_kw},

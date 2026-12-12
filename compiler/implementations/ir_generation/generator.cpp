@@ -194,6 +194,9 @@ Result<h::StatementNode> statement_node(const a::Statement& raw, const s::Statem
             node->else_branch ? std::optional<h::StmtId>{node->else_branch->value} : std::nullopt}};
     if (const auto* node = std::get_if<a::While>(&raw.node))
         return h::StatementNode{h::While{node->condition.value, node->body.value}};
+    if (const auto* node = std::get_if<a::For>(&raw.node))
+        return h::StatementNode{h::For{0, node->condition.value, node->step.value,
+                                     node->body.value}};
     if (const auto* node = std::get_if<a::Return>(&raw.node))
         return h::StatementNode{h::Return{node->value
             ? std::optional<h::ExprId>{node->value->value} : std::nullopt}};
@@ -279,7 +282,9 @@ Result<h::Declaration> declaration(const a::ConstantDecl& raw, const s::Program&
                                     std::optional<s::SymbolId> binding = std::nullopt) {
     auto symbol = binding ? binding : symbol_for(source, raw.name, raw.source);
     if (!symbol) return fail<h::Declaration>(CompileError::invalid_semantic_ast);
-    return h::Declaration{*symbol, std::nullopt, raw.value.value, raw.source};
+    return h::Declaration{*symbol,
+        raw.extent ? std::optional<h::ExprId>{raw.extent->value} : std::nullopt,
+        raw.value.value, raw.source};
 }
 
 Result<bool> flatten_constant(const s::Program& source, const s::ConstantValue& value,
@@ -402,12 +407,20 @@ HighIrGenerator::Result HighIrGenerator::generate(const s::Program& source) noex
             h::Symbol target{symbol.name, symbol.type, symbol_kind(symbol.kind),
                 symbol.constant.state == s::ConstState::known, symbol.constant.value, symbol.source};
             target.compile_time_only = symbol.compile_time_only;
+            target.declared_readonly = symbol.declared_readonly;
+            target.effective_readonly = symbol.effective_readonly;
             if ((global_constants[i] || symbol.materialized_binding) &&
                 symbol.evaluated) {
                 std::vector<std::int32_t> cells;
                 auto status = flatten_constant(source, *symbol.evaluated, cells);
                 if (!status) return fail<h::Program>(status.error());
                 target.static_cells = std::move(cells);
+            } else if (target.kind == h::SymbolKind::constant &&
+                       !target.compile_time_only && symbol.evaluated) {
+                std::vector<std::int32_t> cells;
+                auto status = flatten_constant(source, *symbol.evaluated, cells);
+                if (!status) return fail<h::Program>(status.error());
+                target.local_constant_cells = std::move(cells);
             }
             output.symbols.push_back(std::move(target));
         }
@@ -489,10 +502,51 @@ HighIrGenerator::Result HighIrGenerator::generate(const s::Program& source) noex
             for (auto stmt : block.statements) target.statements.push_back(stmt.value);
             output.blocks.push_back(std::move(target));
         }
+        output.scopes = source.scopes;
+        output.block_scopes = source.block_scopes;
+        output.statement_scopes = source.statement_scopes;
+        output.statement_header_scopes = source.statement_header_scopes;
+        output.statement_iteration_scopes = source.statement_iteration_scopes;
+        for (std::size_t statement_index = 0; statement_index < source.syntax.statements.size();
+             ++statement_index) {
+            const auto& syntax_node = source.syntax.statements[statement_index].node;
+            const a::VariableDecl* header = nullptr;
+            if (const auto* branch = std::get_if<a::If>(&syntax_node)) {
+                if (branch->header) header = &*branch->header;
+            } else if (const auto* loop = std::get_if<a::For>(&syntax_node)) {
+                header = &loop->header;
+            }
+            if (!header) continue;
+            if (statement_index >= source.statement_header_symbols.size() ||
+                !source.statement_header_symbols[statement_index])
+                return fail<h::Program>(CompileError::invalid_semantic_ast);
+            auto head_declaration = declaration(*header, source,
+                source.statement_header_symbols[statement_index]);
+            if (!head_declaration) return fail<h::Program>(head_declaration.error());
+            if (output.blocks.size() >= std::numeric_limits<h::BlockId>::max())
+                return fail<h::Program>(CompileError::program_too_large);
+            const auto header_block = static_cast<h::BlockId>(output.blocks.size());
+            output.blocks.push_back(h::Block{{std::move(*head_declaration)}, {}, header->source});
+            if (statement_index >= output.statement_header_scopes.size() ||
+                !output.statement_header_scopes[statement_index] ||
+                *output.statement_header_scopes[statement_index] >= output.scopes.size())
+                return fail<h::Program>(CompileError::invalid_semantic_ast);
+            const auto scope_id = *output.statement_header_scopes[statement_index];
+            output.scopes[scope_id].block = header_block;
+            output.block_scopes.push_back(scope_id);
+            auto& node = output.statements[statement_index].node;
+            if (auto* branch = std::get_if<h::If>(&node))
+                branch->header_block = header_block;
+            else if (auto* loop = std::get_if<h::For>(&node))
+                loop->header_block = header_block;
+            else return fail<h::Program>(CompileError::invalid_semantic_ast);
+        }
         output.procedures.reserve(source.syntax.procedures.size());
         for (std::size_t procedure_index = 0; procedure_index < source.syntax.procedures.size(); ++procedure_index) {
             const auto& proc = source.syntax.procedures[procedure_index];
             h::Procedure target{proc.name, {}, proc.body.value, proc.source};
+            target.source_procedure = static_cast<h::ProcedureId>(procedure_index);
+            target.source_name = proc.name;
             for (const auto mode : source.procedures[procedure_index].parameter_modes)
                 target.parameter_modes.push_back(parameter_mode(mode));
             for (std::size_t parameter_index = 0; parameter_index < proc.parameters.size(); ++parameter_index) {
@@ -504,6 +558,7 @@ HighIrGenerator::Result HighIrGenerator::generate(const s::Program& source) noex
                 if (!symbol) return fail<h::Program>(CompileError::invalid_semantic_ast);
                 target.parameters.push_back(*symbol);
             }
+            target.source_formals = target.parameters;
             output.procedures.push_back(std::move(target));
         }
         output.consteval_functions.reserve(source.consteval_functions.size());
@@ -882,6 +937,8 @@ HighIrGenerator::generate_prerequisite_values(const s::Program& source,
                 symbol.constant.state == s::ConstState::known,
                 symbol.constant.value, symbol.source};
             converted.compile_time_only = symbol.compile_time_only;
+            converted.declared_readonly = symbol.declared_readonly;
+            converted.effective_readonly = symbol.effective_readonly;
             if (symbol.evaluated) {
                 std::vector<std::int32_t> cells;
                 auto flattened = flatten_constant(source, *symbol.evaluated, cells);

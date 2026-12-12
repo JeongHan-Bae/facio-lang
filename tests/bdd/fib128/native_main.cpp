@@ -537,16 +537,18 @@ int main() {
     try {
         fib_bdd::Suite suite;
         const auto result = jh::test::cucumber::run_file<fib_bdd::Definition>(FIB_BDD_FEATURE, suite);
-        if (!result) {
+        const auto addition = jh::test::cucumber::run_file<fib_bdd::Definition>(FIB_BDD_ADD_FEATURE, suite);
+        if (!result || !addition) {
             std::cerr << "ambiguous Fibonacci BDD step definition\n";
             return 1;
         }
         std::cout << jh::test::cucumber::format_report(*result);
-        if (result->scenarios.size() != 203) {
-            std::cerr << "expected 203 expanded Fibonacci scenarios\n";
+        std::cout << jh::test::cucumber::format_report(*addition);
+        if (result->scenarios.size() != 202 || addition->scenarios.size() != 1) {
+            std::cerr << "expected 202 Fibonacci scenarios and one addition scenario\n";
             return 1;
         }
-        return result->passed() ? 0 : 1;
+        return result->passed() && addition->passed() ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "Fibonacci BDD setup error: " << error.what() << '\n';
         return 1;

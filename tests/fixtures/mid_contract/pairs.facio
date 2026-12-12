@@ -1,0 +1,26 @@
+struct Pair {
+    int x;
+    int y;
+};
+
+input int sample;
+output int seen;
+
+procedure emit_pair(const Pair v, into int dst) {
+    yield();
+    dst = 10 * v.x + v.y;
+}
+
+{
+    Pair a;
+    Pair b;
+    a.x = sample;
+    a.y = sample + 1;
+    b.x = sample + 2;
+    b.y = sample + 3;
+    emit_pair(a, seen);
+    present();
+    emit_pair(b, seen);
+    present();
+}
+halt();

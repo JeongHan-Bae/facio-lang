@@ -1,0 +1,14 @@
+input int sample;
+output int seen;
+procedure change(into int dst) {
+    dst = sample;
+}
+{
+    int d = 4;
+    int t;
+    change(d);
+    t = 8 / d;
+    seen = 99;
+}
+present();
+halt();

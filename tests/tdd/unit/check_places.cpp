@@ -194,16 +194,22 @@ void local_selector_must_be_initialized() {
 
 void exported_mid_rejects_private_output_metadata() {
     auto compiled = facio::compiler::compile(
-        "output int result; procedure copy(into int dst) { dst = 7; } "
-        "copy(result); present();");
+        "output int result; procedure copy(int value, into int dst) { dst = value; } "
+        "copy(7, result); present();");
     tt::expect(bool(compiled), "valid output call reaches the public Mid IR boundary");
     if (!compiled) return;
     tt::expect(bool(facio::compiler::implementations::MidVerifier::verify_export(*compiled)),
                "normalized public Mid IR passes export verification");
     auto residual_formal = *compiled;
-    residual_formal.typed.procedures.front().parameter_modes.front() = h::ParameterMode::into;
-    tt::expect(!facio::compiler::implementations::MidVerifier::verify_export(residual_formal),
-               "a source-only output formal cannot pass the target-neutral port");
+    auto live_formal = std::ranges::find_if(residual_formal.typed.procedures,
+        [](const h::Procedure& procedure) { return !procedure.parameter_modes.empty(); });
+    tt::expect(live_formal != residual_formal.typed.procedures.end(),
+               "the generated call retains its value formal");
+    if (live_formal != residual_formal.typed.procedures.end()) {
+        live_formal->parameter_modes.front() = h::ParameterMode::into;
+        tt::expect(!facio::compiler::implementations::MidVerifier::verify_export(residual_formal),
+                   "a source-only output formal cannot pass the target-neutral port");
+    }
     auto residual_call = *compiled;
     const auto call = std::ranges::find_if(residual_call.typed.statements,
         [](const h::Statement& statement) { return std::holds_alternative<h::Call>(statement.node); });

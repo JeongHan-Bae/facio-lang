@@ -20,6 +20,15 @@ and signatures before resolving bodies, so a procedure may use a later global, t
 declaration region before its executable statements. Local initializers run in declaration order, and each local name
 becomes visible only from its declaration to the end of that Block.
 
+Headed `if` and `for` add lexically bounded objects without a procedure call. A `for` keeps its header across
+iterations, creates a fresh body instance on each entry, and sends `continue` through its step. A `while` creates a
+fresh body instance on each successful condition. Source-level checks require a headed condition to read its declared
+object on every normal path. A loop body is valid when a reachable path writes an object that predates the body or
+has a meaningful control exit or possible fault. Safe private work can be rejected as empty; a body consisting only
+of unconditional host suspension and interaction has its own diagnostic. The compiler judges one body entry, not the
+whole loop's eventual termination. These checks run before optimization, so deleting a proven redundant operation
+cannot retroactively make valid source illegal.
+
 Every ordinary object starts with a complete typed value. Omitting an initializer or using `{}` recursively chooses
 zero or false for its entire shape. A nonempty aggregate initializer instead supplies every member explicitly. This
 keeps zero initialization a source-level rule: the language core completes values before a target sees them, so target
@@ -34,18 +43,33 @@ SUBLEQ VM limits each `run` call by an instruction budget and returns control on
 `present()`, `yield()` and `wait_input()` provide explicit suspension events. An infinite loop requires repeated host
 requests; the state machine does not advance between them.
 
+Normal HALT makes every active source object ineligible without clearing its preallocated storage. TRAP retains the
+faulting call chain and source location for diagnosis. A source `return` only ends its own call. Publication is
+independent: the host continues to hold the last completed frame after HALT or TRAP, and Reset reuses its owned state.
+
 ## Value semantics and optimization
+
+The [language optimization contract](optimization-contract.md) is the normative source for mandatory
+target-independent Mid IR transformations and argument binding proofs.
 
 Assignment and by-value parameters produce independent values. A backend may avoid a physical copy or reuse storage
 only when later writes, traps and publications remain observationally equivalent. A mutable object does not become a
 source `const` merely because analysis proves its value at one point.
 
-Ordinary objects have a defined recursive default value. An implementation may omit a physical zero write only after
-proving a complete overwrite before every observable use on every relevant path. Host and VM allocations, including
-Program Image loading and published-frame storage, are separate from the source language's static object model.
-Checked indexes and the absence of source pointers constrain source-level memory access; backend and host
-implementations can still fail.
-The [roadmap](../ROADMAP.md#possible-language-core-optimizations) records candidate optimizations.
+An explicit `const` value formal forbids writes to its complete object. An unwritten ordinary value formal has the same
+effective read-only behavior for optimization, while its source declaration and callable signature remain unchanged.
+The compiler tracks writes by bound object identity, including subobjects, parallel targets, unpack targets and `into`
+actuals. Read-only facts can support value-version reuse only when later writes and input latching cannot change the
+observed value.
+
+The language core resolves stable projections, removes unreachable execution and dead writes, and exports verified
+Mid IR. These transformations reduce unnecessary work while retaining source-level value snapshots, ordered faults,
+events and lifetimes. Backends choose physical storage and instruction forms from that result.
+
+Ordinary objects have a defined recursive default value. Host and VM allocations, including Program Image loading and
+published-frame storage, are separate from the source language's static object model. Checked indexes and the absence
+of source pointers constrain source-level memory access; backend and host implementations can still fail.
+The [roadmap](../ROADMAP.md#candidate-language-core-optimizations) records candidate optimizations.
 
 ## Structured communication
 
@@ -59,7 +83,7 @@ host that transmits partial updates must merge them into complete input values b
 The [language specification](language-spec.md) defines these I/O semantics. The
 [SUBLEQ Program Image ABI](../machine-spec/README.md) defines one transport for them.
 
-An `into` parameter names a caller-owned output location while ordinary parameters snapshot values. The caller binds
+An `into` parameter names a caller-owned output location while ordinary parameters retain call-time by-value behavior. The caller binds
 and checks each output place before entering the procedure, then the procedure writes it at the assignment statement.
 This makes computation reusable when only the storage destination differs, without giving the procedure general
 pointers or mutable aliases. The exactly-once rule makes normal returns explicit; publication and traps still expose
@@ -70,6 +94,9 @@ whole program.
 
 `consteval function` evaluates work with known inputs in the compiler and materializes static values such as lookup
 tables and configuration aggregates.
+An anonymous materialized aggregate can remain the root of a checked dynamic index. Nested indexes whose values are
+proven constant fold in dependency order; a runtime index still checks bounds once at its original source position.
+Local `const` objects keep lexical scope and the same value semantics as named global constants.
 
 Value templates specialize named structs, runtime procedures and compile-time functions using explicit, eligible
 value arguments. `requires` selects among same-signature candidates; it does not introduce overloads or declaration

@@ -1,7 +1,7 @@
 # FacIO compiler and VM architecture
 
-The FacIO language core returns target-independent Mid IR. `facioc` selects the SUBLEQ backend and JSON writer;
-`subleq-vm` executes the resulting Program Image on Native or WASM. This document defines the stage and ownership
+The FacIO language core returns target-independent Mid IR. `facioc` selects either the SUBLEQ backend with its JSON
+writer or the GNU89 backend with its C writer. `subleq-vm` executes a SUBLEQ Program Image on Native or WASM. This document defines the stage and ownership
 boundaries. See the [language specification](language-spec.md) for source behavior and the [machine ABI](../machine-spec/README.md)
 for the SUBLEQ image.
 
@@ -22,7 +22,7 @@ generated types to stable compiler contracts at its boundary.
 flowchart TD
     subgraph language[FacIO language core]
         source[FacIO source] --> scanner[Scanner Port] --> parser[Parser Port] --> ast[AST]
-        ast --> high[High IR] --> mid[Optimized Mid IR]
+        ast --> semantic[Semantic AST] --> high[High IR] --> mid[Optimized Mid IR]
     end
 
     mid --> target[TargetBackend Port: generate Mid IR]
@@ -33,6 +33,12 @@ flowchart TD
     assembly --> image[SUBLEQ Program Image]
     image --> writer[ArtifactWriter Port] --> stream[std::ostream]
     json[JSON adapter] -.-> writer
+
+    subgraph gnu89[GNU89 target]
+        layout[Target frame layout] --> cgen[C codegen] --> cartifact[Single-file C artifact]
+    end
+    target --> layout
+    cartifact --> cwriter[GNU89 ostream writer] --> stream
 
     subgraph runtime[Independent SUBLEQ VM]
         load[Runtime Load Port] --> machine[Machine implementation]
@@ -68,10 +74,15 @@ Handwritten code calls a stable `parse_tokens` boundary and never relies on gene
 | Mid IR Lowering                      | High IR → `mid_ir::Program`                        | Validate type extents/references; lower structured control to jumps, calls and suspension continuations.                                      |
 | Mid IR Optimization and Verification | Mid IR → validated Mid IR                          | Preserve source effects and traps; prove compile-time execution boundaries.                                                                   |
 | Consteval and materialization        | Validated Mid IR → Mid IR constants                | Execute compiler-only functions on Mid IR and materialize results.                                                                            |
-| Mid IR Simplification                | Materialized Mid IR → runtime-reachable Mid IR     | Final FacIO language-core result; remove completed compile-time paths and compact compiler-only typed graph nodes.                           |
+| Mid IR Simplification                | Materialized Mid IR → runtime-reachable Mid IR     | Remove completed compile-time paths; simplify aggregate projections, remove unreachable runtime code and procedure bodies after `into` expansion, then prune unused typed nodes and verify the export. |
 | Target Backend Port                  | Mid IR → backend-owned artifact or enum error      | Its required interface is `generate(Mid IR)`; a backend may lower to its own operations or generate an artifact directly.                     |
 | SUBLEQ backend pipeline              | Mid IR → Op IR → symbolic program → `ProgramImage` | This backend alone composes lowering, verification, codegen and assembly.                                                                     |
-| Artifact writing                     | Target artifact → `std::ostream`                   | The CLI selects a writer for the selected artifact. The current adapter uses nlohmann_json; the Port does not require JSON or a SUBLEQ image. |
+| GNU89 backend pipeline                | Mid IR → target layout → C codegen → C artifact   | Target-specific storage and C emission stay behind the same backend Port. |
+| Artifact writing                     | Target artifact → `std::ostream`                   | Each selected backend's `pipeline.hpp` provides a `Writer` alias. The CLI consumes that alias; the SUBLEQ JSON adapter uses nlohmann_json, while the Port requires neither JSON nor a SUBLEQ image. |
+
+Within `compiler/backends/gnu89/`, `lowering/` owns storage planning, `codegen/` owns C generation,
+`artifact/` owns the target result, and `writer/` owns the ostream adapter. `pipeline.hpp` composes those stages
+behind the existing TargetBackend Port. The CLI selects it explicitly with `--target gnu89`.
 
 The AST → Semantic AST pass registers at most one `input` root and one `output` root, validates each complete recursive
 type and source read/write permission, and rejects a second root at its declaration. These roots are FacIO language
@@ -84,7 +95,8 @@ The Parser retains the order of top-level declarations before the entry statemen
 all top-level names, types and callable signatures, then resolves bodies and entry statements. Top-level declaration
 position does not determine visibility or storage identity. Each Block retains separate declaration and statement
 regions. Name lookup advances through its declarations, while initializers run in declaration order before any Block
-statement. This grammar change stays in the language front end and does not alter Mid IR, target Ports or the VM ABI.
+statement. These declaration rules belong to the language front end; Mid IR, target Ports and the VM ABI retain their
+existing contracts.
 
 Brace initialization is context-typed at a declaration, field or array element. The Parser distinguishes an empty
 `{}` as a Zero Initializer AST node from nonempty positional and named aggregate initializers. Semantic AST resolves
@@ -94,6 +106,97 @@ element completeness and exact repeat count checked in Semantic AST. High IR pre
 complete record constructors, and the existing array list or repeat constructors. Mid IR preserves initialization order and complete values through optimization. The target backend consumes
 those values; it never decides how to fill a missing explicit field or element. Runtime Load and Reset reproduce the
 same complete initialized state on Native and WASM. These rules do not initialize caller-bound `into` formals.
+
+### Structured scopes and control exits
+
+Semantic AST assigns stable identities to source blocks, headed conditions, `for` headers and iterations, and callable
+owners. Public Mid IR carries the scope tree, ordered initialization plans and control-flow ownership. A static
+`ScopeId` may be entered many times; each entry creates a fresh dynamic instance. The compiler derives a transfer's
+exited and entered instances from the longest common prefix of its source and target active paths. Every runtime
+basic block has a code range, innermost scope, and explicit successor edges. Call and suspension blocks also retain
+their exact continuation PC; HALT, TRAP and returns have no ordinary successor. MidLowering constructs this graph,
+and IntoExpander reconstructs it after generating calls and clones. Export verification derives the graph again and
+rejects mismatched ranges, edges, scope transitions or resume points. `break` and `continue` keep
+their nearest loop target, `return` restores one caller continuation, and suspension preserves the current instance.
+The `enter_block` instruction marks a dynamic entry; MidExecutor and SUBLEQ lowering execute that scope's ordered
+initialization plan exactly once. Export verification checks the plan against the corresponding typed declarations.
+No paired scope exit instruction or bulk zeroing is required.
+Generated `into` clones keep a binding record for each caller-owned output place. It identifies the original formal,
+bound place, caller scope, preparation scope and both generated call edges. Export verification checks those identities
+and confirms that a borrowed local belongs to the active caller's lexical ancestry. The static call chain preserves
+that caller and its frozen selectors while the clone runs or suspends.
+`check_places` records whether it validates a read-only source projection or a writable output target. The final
+verifier matches a dynamic borrowed path to its earlier source check, including root, path, selector definition,
+source position and argument order. Preparation statements and checks carry an argument ordinal; verification uses
+this ordinal and instruction order rather than comparing source interval starts. The same source-check requirement
+applies to a dynamic projection retained as a snapshot. Known immutable indices need no preparation slot; changing a
+checked dynamic selector or replacing its check with an unrelated output check invalidates the exported program.
+Export verification also rechecks the final runtime call graph for cycles and rejects writes to any root marked
+effectively read-only. These checks run after expansion, so a transformation cannot rely solely on source-level
+permission and acyclicity checks.
+It traverses runtime expressions and places against the instruction's active lexical scope. Materialized constants
+are available without a live local binding. Generated preparation code may read its retained caller frame, while a
+clone may write only the explicitly bound external place. An initializer may read earlier initialized declarations,
+but cannot read itself or a later declaration in the same plan.
+For every executable assignment, the export verifier also compares the evaluation plan with its typed statement:
+target order, right-value order, old-value capture, frozen locations, commit policy and phase order must agree.
+Scope and control facts are approved public language semantics. Template candidates, unresolved dependencies and
+prerequisite-only expressions remain private to template resolution and never enter exported Mid IR.
+
+HALT and top-level fallthrough have no program successor and invalidate all active source instances in O(1) logical
+work. They leave host-owned storage and the last published frame intact. TRAP also has no successor; it freezes the
+fault reason, source origin, active source call chain and pre-fault frame state before the host observes it. A repeated
+run cannot resume either terminal state. Reset creates a new execution instance in existing storage. Target backends
+must retain enough call-site and clone provenance to reconstruct distinct paths to the same fault instruction. The
+SUBLEQ VM remains language-independent; source call-site decoding belongs to compiler-produced metadata and host
+adapters.
+The SUBLEQ backend writes source procedure entry PCs, return-address Cell locations and call continuation PCs to an
+optional Program Image debug section. On a language trap, the host-side decoder starts from the actual fault PC and
+follows active return Cells to the entry owner. It omits generated trampolines and maps clones back to source
+procedures. The VM reads none of these source identities while executing instructions.
+
+Data reads and writes, branches, possible traps, terminal exits, host events and input-version changes are distinct
+analysis facts. The source loop-body check first accepts a reachable write to a preexisting object or a reachable
+control exit or possible fault. It then distinguishes host-only effects from proven private, normally completing work;
+uncertain cases remain valid. This proof compares one entered body with an empty block and never removes a whole loop
+as a consequence. Control-flow and lifetime analysis preserve these distinctions through optimization and lowering.
+
+### Target frame layout
+
+The GNU89 target assigns object storage after Mid IR export. It counts each type in 32-bit cells, then gives every
+scope its own live bindings plus the maximum size of any one lexical child. Sibling scopes share the child region;
+parent bindings remain live throughout child execution. The entry owner and each procedure have separate frame sizes.
+For each reachable call edge, the callee base is at least the caller base plus the caller frame size. A topological
+pass over the final acyclic call graph chooses the maximum required base for a callee with several callers. The
+persistent global region precedes this workspace. All size arithmetic and the configured object-cell limit are
+checked before emission. The target layout also reserves indexed expression results, place locations, return slots,
+pending input, the published output frame, its staging buffer and fixed control fields. Frozen selectors are generated local bindings
+inside their owner frame. A second configured limit checks the complete state size, including these target-owned
+regions; no target buffer uses a runtime heap.
+
+### GNU89 flat artifact contract
+
+The complete generated C translation unit defines only `facio_init`, `facio_reset`, `facio_submit`, `facio_run`,
+`facio_read_frame`, and `facio_last_fault`. The source program and host ABI functions use assignments, labels,
+unconditional `goto`, and `if (condition) goto label` for control flow. Generated C contains no `for`, `while`, `do`,
+`switch`, `break`, `continue`, extra helper function, recursive call, or explicit `memcpy`, `memmove`, `memset`, or
+compiler built-in memory operation. The C++ code generator owns reusable `emit_copy` and `emit_zero` behavior;
+these are generation methods, not emitted C functions.
+
+The target expands transfers of at most 16 cells at their use site. Larger transfers become local label-and-goto
+blocks. `init`, `reset`, `submit`, and `read_frame` complete their transfers synchronously. In `facio_run`, each
+transfer backedge returns through the charged dispatch point. Static target state saves transfer progress, source,
+destination, and the enclosing Mid IR PC, so a budget return resumes at the next cell without reevaluating the
+source or destination. A second output buffer receives the next publication while the previous complete buffer
+remains readable; the active buffer changes only after its entire transfer completes. The source
+procedure body never becomes a separate C function. The output is compiled and exercised under GNU89 pedantic
+options at both `-O0` and `-O3`; a generated-C token check enforces the structural boundary.
+
+Input has two pending buffers. At the start of a budgeted latch, GNU89 pins one complete buffer and its version.
+`facio_submit` writes the other buffer while that copy is in progress; the pinned source remains unchanged. Completion
+records the pinned version, leaving a newer submitted version pending for the next eligible latch. This applies to
+initial execution, post-publication resume and `wait_input` consumption. Guest instructions resume only after the
+selected complete version has been copied.
 
 ### Acyclic declaration contract
 
@@ -117,9 +220,10 @@ reordered dependency-first before Mid IR. Independently supplied High IR is chec
 traversal of blocks, statements, places and values. The source and High IR extractors share the SCC validator. Public
 source diagnostics and independent High IR checks return actual closed paths with a primary closing-edge origin.
 
-`CompileOptions::optimize_mid_constants` controls the later Mid IR constant optimizer. Source and High IR acyclicity
-checks precede that option, so a call in a constant-false branch is rejected with the same witness when optimization is
-on or off.
+Source and High IR acyclicity checks precede the mandatory Mid IR constant optimizer. A call in a constant-false
+branch is rejected with its dependency witness before optimization. The
+[language optimization contract](optimization-contract.md) defines required final public Mid IR properties; the
+language core has one production pipeline and no performance optimization switch.
 
 ### Consteval pipeline contract
 
@@ -169,7 +273,30 @@ flowchart TD
    Values**. Simplification removes evaluated calls and calculations, prunes unreachable compile-time values, places,
    statements, blocks, symbols and types, and remaps the surviving language graph. Source-only declaration ordering is
    discarded after its language checks. Export verification rejects any surviving compile-time call, formal or zero
-   initializer. The resulting runtime-reachable Mid IR is the language-core output and proceeds to the selected
+   initializer. Stable field and element projections are rewritten to read the final subobject directly from its root;
+   eligible known constant elements become scalar values. A runtime scalar-facts pass follows materialization,
+   refreshes known values and ordered fault effects, and folds trap-free scalar arithmetic before aggregate projection.
+   Projection and scalar facts iterate as newly folded indexes expose further constant elements. The same Int32
+   arithmetic function serves this pass and MidExecutor; the pass does not interpret AST or Consteval functions.
+   Unused intermediate aggregate values and their aligned evaluation flows are removed and all surviving references
+   are remapped. After `into` expansion and projection simplification, runtime reachability starts at the entry and
+   follows control, call and suspension continuations.
+   It removes unreachable instructions and executable procedure bodies, then compacts the remaining scopes, places,
+   values, statements, types and evaluation flows. A live clone keeps the source procedure ID, name and formal
+   provenance independently of its new runtime procedure ID; this does not keep the original body executable.
+   Control blocks and scope transitions are derived again and the exported graph is verified. Ordinary wrapper scopes
+   without bindings or initialization are collapsed after source checks; child lifetimes, control roles, events, faults,
+   jump destinations and resume points remain distinct. A conservative runtime-CFG pass removes trap-free whole-object
+   local stores only when the bound object is dead on every successor path. Dead-store
+   removal can expose stable constants, so scalar facts, projection simplification, reachability and graph pruning
+   repeat with dead-store cleanup until no effective definition or dependent fact changes, within a finite bound.
+   A later pass can omit a local declaration's default-zero write only when no path reads the object before a complete
+   definition or scope exit; export verification repeats that proof. Bounds checks retain source order and failure
+   locations. Independent by-value snapshots remain where writes or other observable effects require them.
+   Runtime dataflow starts each owner with an explicit empty first-entry fact, propagates caller continuation liveness
+   to normal returns, and invalidates value versions when a dynamic scope exits or is recreated. `present()` is both a
+   publication and suspension boundary. These facts are recomputed after changes to runtime code or bindings.
+   The resulting runtime-reachable Mid IR is the language-core output and proceeds to the selected
    TargetBackend Port. Executed compile-time bodies, loops, locals and call frames never become guest operations,
    instructions or runtime data slots. Reset restores static data without recomputing.
 6. The public Composition Root orders these stages. Unit, composed and real-machine tests prove stage order, compile
@@ -177,10 +304,8 @@ flowchart TD
    Consteval; WASM `subleq-vm` consumes the image only.
 
 High and Mid IR share the `typed_ir` value contract; MidLowering gives compiler-only functions their own code region.
-One `MidExecutor` shares value/place/assignment/step behavior between reference execution and Consteval. After Mid IR
-Lowering, public `compile()` safely folds scalar expressions in compile-time bodies only when known and free of
-observable traps, analyzes global constant calls, verifies runtime and compiler-only regions and effects, executes
-Consteval, materializes aggregates and simplifies. `OpLowering` excludes compile-time local symbols.
+One `MidExecutor` shares value, place, assignment and step behavior between reference execution and Consteval.
+`OpLowering` excludes compile-time local symbols.
 The [Consteval acceptance matrix](../tests/consteval-acceptance.md) indexes the stage-boundary tests.
 
 The Consteval pass also walks values referenced by runtime Mid code, including nested calls, selectors and Block
@@ -194,6 +319,10 @@ IRGen. High IR and Op IR symbols carry static Cells; Op IR verification checks l
 places them directly in Program Image data without generating `InitSymbol`. Reference execution initializes from the
 same Cells. Consteval temporary Cell accounting includes named compiler-only symbols, evaluation stack, arguments,
 indexed base values and parallel RHS snapshots. RAII accounting objects release each scoped temporary allocation.
+An anonymous Consteval aggregate that remains dynamically indexed keeps a materialized, addressable root; a fixed
+known element may fold to a scalar without allocating that root in a target. A local `const` retains its declaration
+extent, lexical binding and initialization plan. Target layouts choose storage for retained local constants and
+addressable anonymous roots without treating a local name as a global object.
 Aggregate size and call depth have separate error paths. The logical Cell budget is not a byte limit on all C++ heap
 metadata; unavoidable allocation failure becomes `out_of_memory`.
 
@@ -223,7 +352,7 @@ while preserving the same source-visible values, traps, evaluation order, and pu
 an architectural option, not a shipped product. Only the shipped JSON adapter uses nlohmann_json. The SUBLEQ Program
 Image ABI is shared with the independent VM and does not constrain other target encodings.
 
-### Output normalization and `check_places`
+### Call argument normalization and `check_places`
 
 The [language specification](language-spec.md) defines output destinations and templates without adding a runtime return value,
 target ABI, or second execution path. Semantic AST binds value-template families and authorizes template arguments by
@@ -231,9 +360,14 @@ declared source provenance. Its `source_eligible` expression fact propagates fro
 aggregates and compile-time calls independently of `Known` and `compile_time_evaluable`; a folded result cannot turn a
 runtime input or mutable variable into an eligible template argument. Semantic AST checks exactly-once writes through
 each `into` formal before optimization; High IR sanitizing checks complete declaration graphs. After constant
-materialization and simplification, the `into` expander emits a private caller trampoline that snapshots ordinary
-arguments and selector values in source order, checks each output location before entering the procedure, and checks
-overlap after all actuals succeed. A specialized ordinary procedure body writes each captured caller place; its normal
+materialization and simplification, the `into` expander emits a private caller trampoline that processes arguments
+in source order. It freezes dynamic selectors, checks indexed source and output locations before entering the
+procedure, and checks output overlap after all actuals succeed. A stable read-only ordinary source can remain a
+bound projection; the final call planner borrows it or captures an old-value snapshot according to later writes.
+The final call retains original source argument positions separately from compact
+ordinary binding positions, so mixed `into` and value parameters preserve their
+preparation checks and fault order after expansion.
+A specialized ordinary procedure body writes each captured caller place; its normal
 return, including an early return inside nested loops, resumes the trampoline and then the caller. Public Mid IR export
 verification rejects remaining source-only output parameter modes and bound output actuals, and the SUBLEQ backend
 repeats that check at its entry.
@@ -327,9 +461,10 @@ indexed frames without copying the stack. The compile-time `FACIO_MAX_PREREQUISI
 `program_too_large` on a deeper request. Compile-time step, temporary-cell, aggregate-cell and template-instance
 limits bound the other resources.
 
-The public Mid IR includes `check_places`, which checks an ordered, nonempty list of writable places at the caller
-site. A singleton checks location and bounds as each output
-projection is prepared; a group checks pairwise overlap after all actual arguments succeed. The check neither reads an
+The public Mid IR includes `check_places`, which validates an ordered, nonempty list of bound locations at the caller
+site. A singleton checks location and bounds as each output target or dynamically indexed read-only source
+projection is prepared; source checks freeze their scalar selectors before the call. A group checks pairwise overlap
+between output targets after all actual arguments succeed. The check neither reads an
 old destination value nor commits a write or frame. It retains `array_bounds`/`target_overlap` reasons and caller
 origins and is potentially trapping, so optimizers must preserve its order against effects and earlier faults.
 MidExecutor and every consumer of the revised public Mid IR must handle it explicitly. The SUBLEQ backend lowers it to
@@ -355,8 +490,9 @@ evaluator directly interprets Semantic AST for comparison, while actual codegen 
 
 Op IR defines independent ValueId, PlaceId, BlockId, TypeId, SourceSiteId and Effect contracts. It locates and checks
 assignment targets before RHS evaluation, prepares all snapshots and commits in target order. The verifier recomputes
-each operation's effect and requires exact agreement; division/remainder, dynamic index and explicit trap cannot be
-marked trap-free. It enforces a consecutive `CheckDisjoint → evaluation → PrepareValue → Commit` protocol and
+each operation's effect and requires exact agreement. A division or remainder may omit its zero-fault edge only when
+its right Op value has one concrete nonzero scalar definition; dynamic divisors retain the edge. Dynamic index and
+explicit trap remain faulting operations. The verifier enforces a consecutive `CheckDisjoint → evaluation → PrepareValue → Commit` protocol and
 must-definition dataflow at control merges. It rejects missing successors at resumable ends and invalid source-site
 references. It can validate a span's order and existence, but cannot prove the span matches a human's intended
 expression.
@@ -364,7 +500,7 @@ expression.
 Mid IR has explicit `branch_false`, `jump`, `call`, `return_void`, five host controls and block entry. `&&`/`||` branch
 around unselected RHS. `mid_ir::Instruction` and `ValueInstruction` remain `jh::pod::pod_like` with complete
 construction at use. `MidExecutor` freezes assignment places, checks overlap, snapshots compound old values and RHS,
-then commits. Mid IR budget slicing occurs at instruction boundaries; Native/WASM L8 tests also cover cuts inside
+then commits. Mid IR budget slicing occurs at instruction boundaries; Native/WASM budget-slicing tests also cover cuts inside
 expanded SUBLEQ macros.
 
 `compiler/application/language.cpp` composes FlexScanner and BisonParser through constrained Scanner and Parser Ports,
@@ -378,9 +514,9 @@ doubling table, including the `INT32_MIN / -1` wrapped result. Dynamic array acc
 before patching a later SUBLEQ operand word. Error macros write reason and source-site ID before `program_trap`; the VM
 captures a `LanguageTrap` only at that event.
 
-Six source multiplication forms (`x*4`, `4*x`, `x*-4`, `x*K` for `K=-4`, `2*3`, `x*x`) currently retain explicit Op IR
-multiply and use the same SUBLEQ macro. At `x=INT32_MAX`, observed outputs are `-4,-4,4,4,6,1`. This is evidence of
-correct wraparound, not evidence that general two-constant multiplication is folded to static data. `a[i]*0` must still
+Runtime multiplication forms use the SUBLEQ macro when they survive public scalar folding. At `x=INT32_MAX`,
+`x*4`, `4*x`, `x*-4`, `x*K` for `K=-4`, and `x*x` produce `-4,-4,4,4,1`; pure `2*3` folds to `6`
+in public Mid IR. `a[i]*0` must still
 report invalid-index trap, and `0/y` must still report division by zero for `y=0`.
 
 ## Runtime and Web boundary

@@ -1,0 +1,9 @@
+struct Pair { int x; int y; };
+output int result;
+Pair g;
+procedure sink(const Pair v) { result = v.x; }
+procedure relay(const Pair q) { sink(q); }
+g.x = 7;
+relay(g);
+present();
+halt();

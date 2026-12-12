@@ -197,14 +197,14 @@ void public_semantic_rejections() {
     tt::expect(bool(runtime_trap), "reachable runtime division trap remains machine code");
 }
 
-void math_review_source() {
-    std::ifstream input(SUBLEQ_MATH_FIXTURE);
-    tt::expect(bool(input), "math review fixture opens");
+void aggregate_motion_source() {
+    std::ifstream input(FACIO_AGGREGATE_MOTION_FIXTURE);
+    tt::expect(bool(input), "aggregate motion fixture opens");
     if (!input) return;
     const std::string source(std::istreambuf_iterator<char>{input}, {});
     const auto result = subleq::tests::fixtures::compile_subleq(source);
     tt::expect(result && result->source_sites.size() > 40 && result->image.size() > 1000,
-               "math review source reaches real SUBLEQ image through public compiler");
+               "aggregate motion source reaches real SUBLEQ image through public compiler");
 }
 
 void breakout_shape_source() {
@@ -486,8 +486,8 @@ void public_call_graph_boundaries() {
     const auto diamond = subleq::tests::fixtures::compile_subleq(
         "procedure Leaf() { } procedure B() { Leaf(); Leaf(); } "
         "procedure C() { Leaf(); } "
-        "procedure A() { if (true) { B(); } else { C(); } "
-        "while (false) { Leaf(); } }");
+        "procedure A() { bool once = true; if (true) { B(); } else { C(); } "
+        "while (once) { Leaf(); once = false; } }");
     tt::expect(diamond.has_value(),
                "diamond, repeated leaf calls and loop body without back-call are legal");
 }
@@ -646,8 +646,8 @@ template<>
 struct jh::test::tiny_test::test<"public semantic rejections">
     : jh::test::tiny_test::test_definition<"public semantic rejections", &tests::public_semantic_rejections> {};
 template<>
-struct jh::test::tiny_test::test<"math review public compilation">
-    : jh::test::tiny_test::test_definition<"math review public compilation", &tests::math_review_source> {};
+struct jh::test::tiny_test::test<"aggregate motion public compilation">
+    : jh::test::tiny_test::test_definition<"aggregate motion public compilation", &tests::aggregate_motion_source> {};
 template<>
 struct jh::test::tiny_test::test<"Breakout shape public compilation">
     : jh::test::tiny_test::test_definition<"Breakout shape public compilation", &tests::breakout_shape_source> {};
@@ -722,7 +722,7 @@ struct jh::test::tiny_test::session<"compiler pipeline">
           jh::test::tiny_test::test<"public value construction">,
           jh::test::tiny_test::test<"public atomic assignments">,
           jh::test::tiny_test::test<"public semantic rejections">,
-          jh::test::tiny_test::test<"math review public compilation">,
+          jh::test::tiny_test::test<"aggregate motion public compilation">,
           jh::test::tiny_test::test<"Breakout shape public compilation">,
           jh::test::tiny_test::test<"public boolean and arithmetic">,
           jh::test::tiny_test::test<"public loop exits">,

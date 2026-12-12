@@ -1,0 +1,12 @@
+input int route;
+int index = 2;
+
+procedure C() {
+    int slots[1];
+    slots[index] = 1;
+}
+
+procedure A() { C(); }
+procedure B() { C(); }
+
+if (route) { A(); } else { B(); }

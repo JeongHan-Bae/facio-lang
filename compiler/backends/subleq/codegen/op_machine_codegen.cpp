@@ -2,10 +2,13 @@
 
 #include "../lowering/machine_layout.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <new>
 #include <optional>
+#include <ranges>
+#include <string>
 #include <utility>
 
 namespace facio::compiler::backends::subleq_target {
@@ -67,6 +70,22 @@ public:
         if (op_start_[source_.entry] >= result_.instructions.size())
             return jh::meta::unexpected{CompileError::invalid_semantic_ast};
         result_.entry_instruction = op_start_[source_.entry];
+        if (!source_.source_procedures.empty() &&
+            source_.source_procedures.size() != source_.procedure_entry.size())
+            return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+        for (std::size_t id = 0; id < source_.procedure_entry.size(); ++id) {
+            const auto entry = source_.procedure_entry[id];
+            if (entry >= op_start_.size() ||
+                id >= layout_.procedure_returns.size())
+                return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+            const auto source_id = source_.source_procedures.empty()
+                ? std::optional<o::ProcedureId>{}
+                : source_.source_procedures[id].source_id;
+            const auto name = source_.source_procedures.empty()
+                ? std::string{} : source_.source_procedures[id].source_name;
+            result_.source_procedures.push_back({op_start_[entry],
+                layout_.procedure_returns[id], source_id, name});
+        }
         return std::move(result_);
     }
 
@@ -338,20 +357,25 @@ private:
         return true;
     }
     Status divide_or_modulo(std::uint32_t left, std::uint32_t right, std::uint32_t out,
-                            bool remainder_result, o::SourceSiteId site) {
-        auto nonzero = literal(0);
-        if (!nonzero) return jh::meta::unexpected{nonzero.error()};
-        auto status = booleanize(right, *nonzero, false);
-        if (!status) return status;
-        std::uint32_t zero_test = 0, skip_trap = 0;
-        status = local_test(layout_.zero, *nonzero, zero_test);
-        if (!status) return status;
-        status = local_jump(skip_trap);
-        if (!status) return status;
-        result_.instructions[zero_test].c = code(pc());
-        status = trap(LanguageTrapReason::division_by_zero, site);
-        if (!status || too_large_) return jh::meta::unexpected{status ? CompileError::program_too_large : status.error()};
-        result_.instructions[skip_trap].c = code(pc());
+                            bool remainder_result, o::SourceSiteId site,
+                            bool divisor_nonzero) {
+        Status status = true;
+        if (!divisor_nonzero) {
+            auto nonzero = literal(0);
+            if (!nonzero) return jh::meta::unexpected{nonzero.error()};
+            status = booleanize(right, *nonzero, false);
+            if (!status) return status;
+            std::uint32_t zero_test = 0, skip_trap = 0;
+            status = local_test(layout_.zero, *nonzero, zero_test);
+            if (!status) return status;
+            status = local_jump(skip_trap);
+            if (!status) return status;
+            result_.instructions[zero_test].c = code(pc());
+            status = trap(LanguageTrapReason::division_by_zero, site);
+            if (!status || too_large_)
+                return jh::meta::unexpected{status ? CompileError::program_too_large : status.error()};
+            result_.instructions[skip_trap].c = code(pc());
+        }
 
         auto left_sign = literal(0), right_sign = literal(0);
         auto dividend = literal(0), divisor = literal(0), quotient = literal(0);
@@ -605,12 +629,32 @@ private:
         if (operation.procedure >= source_.procedure_entry.size())
             return jh::meta::unexpected{CompileError::invalid_semantic_ast};
         const auto& parameters = source_.procedure_parameters[operation.procedure];
-        if (parameters.size() != operation.arguments.size())
+        if (parameters.size() != operation.bindings.size())
             return jh::meta::unexpected{CompileError::arity_mismatch};
         for (std::size_t i = 0; i < parameters.size(); ++i) {
             const auto symbol = parameters[i];
+            if (symbol >= layout_.formal_binding_addresses.size())
+                return jh::meta::unexpected{CompileError::invalid_semantic_ast};
             const auto cells = layout_.types[source_.symbols[symbol].type.value].cells;
-            copy_region(layout_.values[operation.arguments[i].value], layout_.symbols[symbol], cells);
+            if (const auto* snapshot =
+                    std::get_if<o::SnapshotArgument>(&operation.bindings[i])) {
+                copy_region(layout_.values[snapshot->value.value],
+                            layout_.symbols[symbol], cells);
+                if (const auto binding = layout_.formal_binding_addresses[symbol]) {
+                    auto address = absolute_address(Location{layout_.symbols[symbol],
+                        source_.symbols[symbol].type});
+                    if (!address) return jh::meta::unexpected{address.error()};
+                    copy(*address, *binding);
+                }
+            } else {
+                const auto source = std::get<o::BorrowArgument>(operation.bindings[i]).source;
+                if (source.value >= places_.size() || !places_[source.value] ||
+                    !layout_.formal_binding_addresses[symbol])
+                    return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                auto address = absolute_address(*places_[source.value]);
+                if (!address) return jh::meta::unexpected{address.error()};
+                copy(*address, *layout_.formal_binding_addresses[symbol]);
+            }
             if (too_large_) return jh::meta::unexpected{CompileError::program_too_large};
         }
         auto continuation = literal(0);
@@ -620,6 +664,12 @@ private:
         auto status = jump(source_.procedure_entry[operation.procedure]);
         if (!status) return status;
         result_.data_relocations.push_back({*continuation, code(pc())});
+        const auto next = std::ranges::upper_bound(source_.procedure_entry,
+            current_op_);
+        const auto caller = static_cast<std::uint32_t>(
+            next - source_.procedure_entry.begin());
+        result_.source_calls.push_back({pc(), caller,
+            operation.procedure + 1, source_.operations[current_op_].site.value});
         return true;
     }
     Status return_from_procedure() {
@@ -647,7 +697,13 @@ private:
         if (const auto* x = std::get_if<o::Scalar>(&node))
             return set_literal(layout_.values[x->out.value], x->value);
         if (const auto* x = std::get_if<o::LocateRoot>(&node)) {
-            places_[x->out.value] = Location{layout_.symbols[x->root], source_.symbols[x->root].type};
+            if (x->root >= layout_.formal_binding_addresses.size())
+                return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+            if (const auto binding = layout_.formal_binding_addresses[x->root])
+                places_[x->out.value] = Location{*binding,
+                    source_.symbols[x->root].type, true};
+            else places_[x->out.value] = Location{layout_.symbols[x->root],
+                source_.symbols[x->root].type};
             return true;
         }
         if (const auto* x = std::get_if<o::LocateField>(&node)) {
@@ -740,7 +796,8 @@ private:
             if (x->op >= o::BinaryOp::less) return compare(x->op, left, right, out);
             if (x->op == o::BinaryOp::multiply) return multiply(left, right, out);
             if (x->op == o::BinaryOp::divide || x->op == o::BinaryOp::modulo)
-                return divide_or_modulo(left, right, out, x->op == o::BinaryOp::modulo, operation.site);
+                return divide_or_modulo(left, right, out, x->op == o::BinaryOp::modulo,
+                                        operation.site, x->divisor_nonzero);
             copy(left, out);
             if (x->op == o::BinaryOp::subtract) emit(data(right), data(out));
             else if (x->op == o::BinaryOp::add) add(right, out);

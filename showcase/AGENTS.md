@@ -15,7 +15,8 @@
   text, borders, and interaction states, then normal styles. Normal styles use semantic variables only, never literal
   colors or palette variables directly. Check hover, focus, and Canvas consistency when adding a color.
 - Playwright verifies only Breakout page behavior at the Vite development entry and a nested built entry. Verify WASM
-  machine behavior, images, budgets, and Native/WASM comparisons directly with Node in `tests/wasm-node/`.
+  machine behavior, images, budgets, and Native/WASM comparisons directly with Node in `tests/wasm-node/`. Test Web Host
+  input scheduling and Program Image parsing under `showcase/tests/node/`.
 - Keep directional input as an event latch: a Ready mouse or button press supplies one preview command, while a held
   control during play may supply subsequent commands. Test tick ordering with Node's native test runner and explicit
   latch consumption. Page BDD waits for observable state; do not use wall-clock sleeps to claim input ordering.
@@ -25,7 +26,8 @@
   VM logic; do not move computation or resource management back into TSX.
 - `src/runtime/wasm.ts` is the Release VM host adapter. Keep only Emscripten bindings that are actually called, Program
   Image parsing and limit checks, image loading, input submission, frame reading, and error translation. `src/breakout/`
-  owns VM state progression and Breakout-specific frame interpretation; test diagnostics belong in `tests/wasm-node/`.
+  owns VM state progression and Breakout-specific frame interpretation; direct VM diagnostics belong in
+  `tests/wasm-node/`.
   Search real call sites before keeping a symbol. Delete unused definitions instead of suppressing warnings with
   artificial references, exports, or declarations. Split new adapter responsibilities by boundary rather than
   accumulating unrelated logic in `wasm.ts`.

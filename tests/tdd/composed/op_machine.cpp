@@ -1,10 +1,9 @@
 #define TINY_TEST_MAIN
 #include <jh/test/tiny_test/tiny_test.hpp>
+#include <facio/compiler/compiler.hpp>
 #include "adapters/flex_bison/flex_scanner.hpp"
 #include "adapters/flex_bison/bison_parser.hpp"
 #include "implementations/semantic_ast/builder.hpp"
-#include "implementations/ir_generation/generator.hpp"
-#include "implementations/lowering/mid_lowering.hpp"
 #include "backends/subleq/lowering/op_lowering.hpp"
 #include "backends/subleq/codegen/op_machine_codegen.hpp"
 #include "backends/subleq/assembler/symbolic_assembler.hpp"
@@ -28,16 +27,7 @@ namespace impl = facio::compiler::implementations;
 namespace backend = facio::compiler::backends::subleq_target;
 
 std::optional<facio::compiler::backends::subleq_target::op_ir::Program> lower(std::string_view text) {
-    const std::string source(text);
-    auto tokens = facio::compiler::adapters::FlexScanner::scan(source);
-    if (!tokens) return std::nullopt;
-    auto raw = facio::compiler::adapters::BisonParser{}.parse(*tokens);
-    if (!raw) return std::nullopt;
-    auto typed = impl::SemanticAstBuilder{}.build(std::move(*raw));
-    if (!typed) return std::nullopt;
-    auto high = impl::HighIrGenerator{}.generate(*typed);
-    if (!high) return std::nullopt;
-    auto middle = impl::MidLowering{}.lower(std::move(*high));
+    auto middle = facio::compiler::compile(text);
     if (!middle) return std::nullopt;
     auto op = backend::OpLowering::lower(*middle);
     if (!op) return std::nullopt;
@@ -391,8 +381,8 @@ void multiplication_operand_shapes() {
                 const auto* binary = std::get_if<o::Binary>(&operation.node);
                 return binary && binary->op == o::BinaryOp::multiply;
             });
-        tt::expect(multiply_count == 1,
-                   "each current operand shape retains one explicit OpIR multiplication");
+        tt::expect(multiply_count == (item.expression == "2 * 3" ? 0 : 1),
+                   "runtime shapes retain multiplication; pure constants fold in public Mid IR");
         auto symbolic = backend::OpMachineCodegen::generate(*op);
         if (!symbolic) {
             tt::expect(false, "multiplication shape emits SUBLEQ");

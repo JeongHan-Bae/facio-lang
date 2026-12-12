@@ -67,13 +67,14 @@ void consteval_keywords_and_prefixes() {
 }
 
 void every_reserved_word_uses_complete_spelling() {
-    constexpr std::array<std::pair<std::string_view, TokenKind>, 26> words{{
+    constexpr std::array<std::pair<std::string_view, TokenKind>, 27> words{{
         {"int", TokenKind::int_kw}, {"bool", TokenKind::bool_kw},
         {"const", TokenKind::const_kw}, {"consteval", TokenKind::consteval_kw},
         {"function", TokenKind::function_kw}, {"input", TokenKind::input_kw},
         {"output", TokenKind::output_kw}, {"struct", TokenKind::struct_kw},
         {"procedure", TokenKind::procedure_kw}, {"if", TokenKind::if_kw},
         {"else", TokenKind::else_kw}, {"while", TokenKind::while_kw},
+        {"for", TokenKind::for_kw},
         {"return", TokenKind::return_kw}, {"break", TokenKind::break_kw},
         {"continue", TokenKind::continue_kw}, {"unpack", TokenKind::unpack_kw},
         {"true", TokenKind::true_kw}, {"false", TokenKind::false_kw},

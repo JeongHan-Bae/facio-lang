@@ -115,29 +115,29 @@ void expect_trap(ThreePaths& paths, ref::Error source_error,
                "three paths identify the same first failing source span");
 }
 
-void l1_projection_trap() {
+void aggregate_projection_trap() {
     auto paths = load("struct Pair { int x; int y; }; output int result; int divisor; "
                       "result = Pair { x: 3, y: 1 / divisor }.x;");
-    tt::expect(bool(paths), "L1 loads three paths");
+    tt::expect(bool(paths), "aggregate projection loads three paths");
     if (!paths) return;
     expect_trap(*paths, ref::Error::divide_by_zero, backend::OpExecutionError::division_by_zero,
-                subleq::LanguageTrapReason::division_by_zero, "L1 unselected field trap matches");
+                subleq::LanguageTrapReason::division_by_zero, "aggregate projection unselected field trap matches");
     const auto out = output_address(*paths, "result");
     tt::expect(out && paths->machine.memory()[*out] == 0,
-               "L1 target remains uncommitted");
+               "aggregate projection target remains uncommitted");
 }
 
-void l2_short_circuit() {
+void short_circuit_fault_order() {
     constexpr auto source = "struct Pair { int x; int y; }; input int divisor; bool result; "
                             "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();";
     auto failing = load(source);
-    tt::expect(bool(failing), "L2 failing paths load");
+    tt::expect(bool(failing), "short-circuit failing paths load");
     if (failing) expect_trap(*failing, ref::Error::divide_by_zero,
                              backend::OpExecutionError::division_by_zero,
                              subleq::LanguageTrapReason::division_by_zero,
-                             "L2 left construction fails first");
+                             "short-circuit left construction fails first");
     auto safe = load(source, {{"divisor", 1}});
-    tt::expect(bool(safe), "L2 safe paths load");
+    tt::expect(bool(safe), "short-circuit safe paths load");
     if (!safe) return;
     const auto s = safe->source.run(10000);
     const auto o = safe->operation.run(100000);
@@ -146,40 +146,40 @@ void l2_short_circuit() {
                o && *o == backend::OpExecutionState::presented &&
                m && m->status == subleq::runtime::Status::frame_ready &&
                safe->source.storage()[1].scalar == 0 && safe->operation.storage()[1].scalar == 0,
-               "L2 false left skips right trap in all three paths");
+               "short-circuit false left skips right trap in all three paths");
 }
 
-void l3_overlap_priority() {
+void overlap_before_rhs_fault() {
     auto paths = load("struct Inputs { int i; int j; int divisor; }; "
                       "input Inputs inputs; output int data[2]; "
                       "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
-    tt::expect(bool(paths), "L3 loads three paths");
+    tt::expect(bool(paths), "overlap loads three paths");
     if (!paths) return;
     expect_trap(*paths, ref::Error::overlap, backend::OpExecutionError::target_overlap,
                 subleq::LanguageTrapReason::target_overlap,
-                "L3 target overlap precedes right division");
+                "overlap target overlap precedes right division");
 }
 
-void l4_atomicity() {
+void failed_assignment_atomicity() {
     auto paths = load("struct Result { int x; int y; }; "
                       "output Result result; int divisor; "
                       "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
-    tt::expect(bool(paths), "L4 loads three paths");
+    tt::expect(bool(paths), "assignment atomicity loads three paths");
     if (!paths) return;
     expect_trap(*paths, ref::Error::divide_by_zero, backend::OpExecutionError::division_by_zero,
                 subleq::LanguageTrapReason::division_by_zero,
-                "L4 current assignment traps before commit");
+                "assignment atomicity current assignment traps before commit");
     const auto result = output_address(*paths, "result");
     tt::expect(result && paths->machine.memory()[*result] == 1 &&
                paths->machine.memory()[*result + 1] == 0 &&
                paths->source.storage()[0].fields[0].second.scalar == 1 &&
                paths->operation.storage()[0].fields[0].second.scalar == 1,
-               "L4 previous assignment remains and current assignment writes nothing");
+               "assignment atomicity previous assignment remains and current assignment writes nothing");
 }
 
-void l5_value_snapshot() {
+void assignment_value_snapshot() {
     auto paths = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");
-    tt::expect(bool(paths), "L5 loads three paths");
+    tt::expect(bool(paths), "snapshot loads three paths");
     if (!paths) return;
     const auto s = paths->source.run(10000);
     const auto o = paths->operation.run(100000);
@@ -188,20 +188,20 @@ void l5_value_snapshot() {
     tt::expect(s && *s == ref::State::presented &&
                o && *o == backend::OpExecutionState::presented &&
                m && m->status == subleq::runtime::Status::frame_ready && a,
-               "L5 three paths publish a frame");
+               "snapshot three paths publish a frame");
     if (!a || !s || !o || !m) return;
     const auto& source_values = paths->source.last_snapshot().outputs[0].second.elements;
     const auto& op_values = paths->operation.last_snapshot().outputs[0].second.elements;
     for (std::size_t i = 0; i < 3; ++i)
         tt::expect(source_values[i].scalar == 2 && op_values[i].scalar == 2 &&
                    paths->machine.memory()[*a + i] == 2,
-                   "L5 repeated value uses one prior element snapshot");
+                   "snapshot repeated value uses one prior element snapshot");
 }
 
-void l6_procedure_lifecycle() {
+void procedure_instance_lifecycle() {
     auto paths = load("output int x; procedure f() { int local = 0; local += 1; "
                       "present(); local += 1; x = local; } f(); f(); halt();");
-    tt::expect(bool(paths), "L6 loads three paths");
+    tt::expect(bool(paths), "procedure lifecycle loads three paths");
     if (!paths) return;
     const auto x = output_address(*paths, "x");
     for (const auto expected : {0, 2}) {
@@ -212,47 +212,47 @@ void l6_procedure_lifecycle() {
                    o && *o == backend::OpExecutionState::presented &&
                    m && m->status == subleq::runtime::Status::frame_ready && x &&
                    paths->machine.memory()[*x] == expected,
-                   "L6 procedure resume and local reentry agree at frame boundary");
+                   "procedure lifecycle procedure resume and local reentry agree at frame boundary");
     }
     const auto s = paths->source.run(10000);
     const auto o = paths->operation.run(100000);
     const auto m = paths->machine.run(1'000'000);
     tt::expect(s && *s == ref::State::halted && o && *o == backend::OpExecutionState::halted &&
                m && m->status == subleq::runtime::Status::halted,
-               "L6 all three paths reach terminal halt");
+               "procedure lifecycle all three paths reach terminal halt");
 }
 
-void l7_bounds() {
+void dynamic_index_bounds() {
     auto paths = load("input int i; output int data[2]; data[i] = 1;", {{"i", 2}});
-    tt::expect(bool(paths), "L7 loads three paths with same input value");
+    tt::expect(bool(paths), "dynamic index loads three paths with same input value");
     if (!paths) return;
     expect_trap(*paths, ref::Error::bounds, backend::OpExecutionError::array_bounds,
                 subleq::LanguageTrapReason::array_bounds,
-                "L7 dynamic bounds is a language trap, not a machine address fault");
+                "dynamic index dynamic bounds is a language trap, not a machine address fault");
 }
 } // namespace tests
 
-template<> struct jh::test::tiny_test::test<"three-path L1 projection"> :
-    jh::test::tiny_test::test_definition<"three-path L1 projection", &tests::l1_projection_trap> {};
-template<> struct jh::test::tiny_test::test<"three-path L2 short circuit"> :
-    jh::test::tiny_test::test_definition<"three-path L2 short circuit", &tests::l2_short_circuit> {};
-template<> struct jh::test::tiny_test::test<"three-path L3 overlap"> :
-    jh::test::tiny_test::test_definition<"three-path L3 overlap", &tests::l3_overlap_priority> {};
-template<> struct jh::test::tiny_test::test<"three-path L4 atomicity"> :
-    jh::test::tiny_test::test_definition<"three-path L4 atomicity", &tests::l4_atomicity> {};
-template<> struct jh::test::tiny_test::test<"three-path L5 snapshot"> :
-    jh::test::tiny_test::test_definition<"three-path L5 snapshot", &tests::l5_value_snapshot> {};
-template<> struct jh::test::tiny_test::test<"three-path L6 lifecycle"> :
-    jh::test::tiny_test::test_definition<"three-path L6 lifecycle", &tests::l6_procedure_lifecycle> {};
-template<> struct jh::test::tiny_test::test<"three-path L7 bounds"> :
-    jh::test::tiny_test::test_definition<"three-path L7 bounds", &tests::l7_bounds> {};
+template<> struct jh::test::tiny_test::test<"three-path aggregate projection fault"> :
+    jh::test::tiny_test::test_definition<"three-path aggregate projection fault", &tests::aggregate_projection_trap> {};
+template<> struct jh::test::tiny_test::test<"three-path short-circuit fault order"> :
+    jh::test::tiny_test::test_definition<"three-path short-circuit fault order", &tests::short_circuit_fault_order> {};
+template<> struct jh::test::tiny_test::test<"three-path overlap before RHS fault"> :
+    jh::test::tiny_test::test_definition<"three-path overlap before RHS fault", &tests::overlap_before_rhs_fault> {};
+template<> struct jh::test::tiny_test::test<"three-path failed assignment atomicity"> :
+    jh::test::tiny_test::test_definition<"three-path failed assignment atomicity", &tests::failed_assignment_atomicity> {};
+template<> struct jh::test::tiny_test::test<"three-path assignment snapshot"> :
+    jh::test::tiny_test::test_definition<"three-path assignment snapshot", &tests::assignment_value_snapshot> {};
+template<> struct jh::test::tiny_test::test<"three-path procedure instance lifetime"> :
+    jh::test::tiny_test::test_definition<"three-path procedure instance lifetime", &tests::procedure_instance_lifecycle> {};
+template<> struct jh::test::tiny_test::test<"three-path dynamic index bounds"> :
+    jh::test::tiny_test::test_definition<"three-path dynamic index bounds", &tests::dynamic_index_bounds> {};
 template<> struct jh::test::tiny_test::session<"source OpIR Native SUBLEQ"> :
     jh::test::tiny_test::session_definition<"source OpIR Native SUBLEQ",
-        jh::test::tiny_test::test<"three-path L1 projection">,
-        jh::test::tiny_test::test<"three-path L2 short circuit">,
-        jh::test::tiny_test::test<"three-path L3 overlap">,
-        jh::test::tiny_test::test<"three-path L4 atomicity">,
-        jh::test::tiny_test::test<"three-path L5 snapshot">,
-        jh::test::tiny_test::test<"three-path L6 lifecycle">,
-        jh::test::tiny_test::test<"three-path L7 bounds">> {};
+        jh::test::tiny_test::test<"three-path aggregate projection fault">,
+        jh::test::tiny_test::test<"three-path short-circuit fault order">,
+        jh::test::tiny_test::test<"three-path overlap before RHS fault">,
+        jh::test::tiny_test::test<"three-path failed assignment atomicity">,
+        jh::test::tiny_test::test<"three-path assignment snapshot">,
+        jh::test::tiny_test::test<"three-path procedure instance lifetime">,
+        jh::test::tiny_test::test<"three-path dynamic index bounds">> {};
 namespace tests { [[maybe_unused]] const tt::session<"source OpIR Native SUBLEQ"> registered{}; }

@@ -1,4 +1,5 @@
 #include "mid_executor.hpp"
+#include "mid_scalar_arithmetic.hpp"
 #include "mid_verifier.hpp"
 
 #include <algorithm>
@@ -130,6 +131,39 @@ MidExecutor::ValueResult MidExecutor::value(h::ExprId id) {
         result.scalar = boolean_literal->value;
     } else if (std::holds_alternative<h::ZeroValue>(expr.node)) {
         return zero(expr.type);
+    } else if (const auto* literal =
+                   std::get_if<h::MaterializedScalar>(&expr.node)) {
+        result.scalar = literal->value;
+    } else if (const auto* projected =
+                   std::get_if<h::ProjectedRead>(&expr.node)) {
+        if (consteval_mode_ || projected->root >= storage_.size())
+            return fail<MidValue>(MidExecutionError::invalid_ir);
+        const MidValue* selected = projected->root < borrowed_formals_.size() &&
+            borrowed_formals_[projected->root]
+            ? at(*borrowed_formals_[projected->root]) : &storage_[projected->root];
+        if (!selected) return fail<MidValue>(MidExecutionError::invalid_ir);
+        for (const auto& step : projected->steps) {
+            if (const auto* field = std::get_if<h::FieldStep>(&step)) {
+                const auto found = std::ranges::find_if(selected->fields,
+                    [&](const auto& entry) { return entry.first == field->name; });
+                if (found == selected->fields.end())
+                    return fail<MidValue>(MidExecutionError::invalid_ir);
+                selected = &found->second;
+            } else {
+                const auto& index = std::get<h::IndexStep>(step);
+                auto at = value(index.index);
+                if (!at) return at;
+                if (at->scalar < 0 ||
+                    static_cast<std::size_t>(at->scalar) >= selected->elements.size()) {
+                    fault_origin_ = index.source;
+                    return fail<MidValue>(MidExecutionError::array_bounds);
+                }
+                selected = &selected->elements[static_cast<std::size_t>(at->scalar)];
+            }
+        }
+        if (selected->type != expr.type)
+            return fail<MidValue>(MidExecutionError::invalid_ir);
+        return *selected;
     } else if (const auto* read = std::get_if<h::Read>(&expr.node)) {
         if (read->symbol >= storage_.size()) return fail<MidValue>(MidExecutionError::invalid_ir);
         if (consteval_mode_) {
@@ -137,6 +171,8 @@ MidExecutor::ValueResult MidExecutor::value(h::ExprId id) {
             if (symbol.kind != h::SymbolKind::constant && !symbol.compile_time_only)
                 return fail<MidValue>(MidExecutionError::invalid_effect);
         }
+        if (read->symbol < borrowed_formals_.size() && borrowed_formals_[read->symbol])
+            return this->read(*borrowed_formals_[read->symbol]);
         return storage_[read->symbol];
     } else if (const auto* group = std::get_if<h::Group>(&expr.node)) {
         return value(group->inner);
@@ -164,29 +200,16 @@ MidExecutor::ValueResult MidExecutor::value(h::ExprId id) {
         }
         auto right = value(binary->right);
         if (!right) return right;
-        const auto x = left->scalar, y = right->scalar;
-        switch (binary->op) {
-        case h::BinaryOp::add: result.scalar = wrap(static_cast<std::uint32_t>(x) + static_cast<std::uint32_t>(y)); break;
-        case h::BinaryOp::subtract: result.scalar = wrap(static_cast<std::uint32_t>(x) - static_cast<std::uint32_t>(y)); break;
-        case h::BinaryOp::multiply: result.scalar = wrap(static_cast<std::uint32_t>(x) * static_cast<std::uint32_t>(y)); break;
-        case h::BinaryOp::divide:
-            if (y == 0) { fault_origin_ = expr.source; return fail<MidValue>(MidExecutionError::division_by_zero); }
-            result.scalar = x == std::numeric_limits<std::int32_t>::min() && y == -1 ? x : x / y;
-            break;
-        case h::BinaryOp::modulo:
-            if (y == 0) { fault_origin_ = expr.source; return fail<MidValue>(MidExecutionError::division_by_zero); }
-            result.scalar = x == std::numeric_limits<std::int32_t>::min() && y == -1 ? 0 : x % y;
-            break;
-        case h::BinaryOp::less: result.scalar = x < y; break;
-        case h::BinaryOp::less_equal: result.scalar = x <= y; break;
-        case h::BinaryOp::greater: result.scalar = x > y; break;
-        case h::BinaryOp::greater_equal: result.scalar = x >= y; break;
-        case h::BinaryOp::equal: result.scalar = x == y; break;
-        case h::BinaryOp::not_equal: result.scalar = x != y; break;
-        case h::BinaryOp::logical_and:
-        case h::BinaryOp::logical_or:
-            return fail<MidValue>(MidExecutionError::invalid_ir);
+        const auto scalar = evaluate_scalar_binary(
+            binary->op, left->scalar, right->scalar);
+        if (!scalar) {
+            fault_origin_ = expr.source;
+            return fail<MidValue>(
+                scalar.error() == ScalarArithmeticError::division_by_zero
+                    ? MidExecutionError::division_by_zero
+                    : MidExecutionError::invalid_ir);
         }
+        result.scalar = *scalar;
     } else if (const auto* field = std::get_if<h::ExtractField>(&expr.node)) {
         auto base = value(field->base);
         if (!base) return base;
@@ -262,8 +285,11 @@ MidExecutor::LocationResult MidExecutor::locate(h::PlaceId id) {
     if (id >= program_.typed.places.size()) return fail<Location>(MidExecutionError::invalid_ir);
     const auto& source = program_.typed.places[id];
     if (source.root >= storage_.size()) return fail<Location>(MidExecutionError::invalid_ir);
-    Location location{source.root, {}};
-    const MidValue* current = &storage_[source.root];
+    Location location = source.root < borrowed_formals_.size() &&
+        borrowed_formals_[source.root]
+        ? *borrowed_formals_[source.root] : Location{source.root, {}};
+    const MidValue* current = at(location);
+    if (!current) return fail<Location>(MidExecutionError::invalid_ir);
     for (const auto& step : source.steps) {
         if (const auto* field = std::get_if<h::FieldStep>(&step)) {
             const auto found = std::ranges::find_if(current->fields,
@@ -285,21 +311,27 @@ MidExecutor::LocationResult MidExecutor::locate(h::PlaceId id) {
     return location;
 }
 
-MidExecutor::ValueResult MidExecutor::read(const Location& location) const {
-    if (location.root >= storage_.size()) return fail<MidValue>(MidExecutionError::invalid_ir);
+const MidValue* MidExecutor::at(const Location& location) const {
+    if (location.root >= storage_.size()) return nullptr;
     const MidValue* current = &storage_[location.root];
     for (const auto& step : location.path) {
         if (step.is_index) {
             if (step.index < 0 || static_cast<std::size_t>(step.index) >= current->elements.size())
-                return fail<MidValue>(MidExecutionError::invalid_ir);
+                return nullptr;
             current = &current->elements[static_cast<std::size_t>(step.index)];
         } else {
             const auto found = std::ranges::find_if(current->fields,
                 [&](const auto& entry) { return entry.first == step.field; });
-            if (found == current->fields.end()) return fail<MidValue>(MidExecutionError::invalid_ir);
+            if (found == current->fields.end()) return nullptr;
             current = &found->second;
         }
     }
+    return current;
+}
+
+MidExecutor::ValueResult MidExecutor::read(const Location& location) const {
+    const MidValue* current = at(location);
+    if (!current) return fail<MidValue>(MidExecutionError::invalid_ir);
     return *current;
 }
 
@@ -429,13 +461,29 @@ MidExecutor::Status MidExecutor::check_places(std::uint32_t id, domain::SourceSp
     return true;
 }
 
-MidExecutor::Status MidExecutor::enter_block(h::BlockId id) {
+MidExecutor::Status MidExecutor::enter_block(
+    h::BlockId id, std::optional<domain::scope::ScopeId> scope) {
     if (id >= program_.typed.blocks.size()) return fail<bool>(MidExecutionError::invalid_ir);
-    for (const auto& decl : program_.typed.blocks[id].declarations) {
-        if (decl.symbol >= storage_.size()) return fail<bool>(MidExecutionError::invalid_ir);
-        auto initial = decl.initializer ? value(*decl.initializer) : zero(program_.typed.symbols[decl.symbol].type);
+    const auto initialize = [&](h::SymbolId symbol,
+                                std::optional<h::ExprId> initializer) -> Status {
+        if (symbol >= storage_.size()) return fail<bool>(MidExecutionError::invalid_ir);
+        auto initial = initializer ? value(*initializer) : zero(program_.typed.symbols[symbol].type);
         if (!initial) return fail<bool>(initial.error());
-        storage_[decl.symbol] = std::move(*initial);
+        storage_[symbol] = std::move(*initial);
+        return true;
+    };
+    if (scope) {
+        if (*scope >= program_.typed.scopes.size() ||
+            program_.typed.scopes[*scope].block != id)
+            return fail<bool>(MidExecutionError::invalid_ir);
+        for (const auto& planned : program_.typed.scopes[*scope].initializations) {
+            if (planned.omit_default_zero) continue;
+            auto status = initialize(planned.symbol, planned.initializer);
+            if (!status) return status;
+        }
+    } else for (const auto& declaration : program_.typed.blocks[id].declarations) {
+        auto status = initialize(declaration.symbol, declaration.initializer);
+        if (!status) return status;
     }
     return true;
 }
@@ -503,6 +551,7 @@ MidExecutor::LoadResult MidExecutor::load(m::Program&& program) noexcept {
         MidExecutor result{std::move(program)};
         auto status = result.initialize_globals();
         if (!status) return fail<MidExecutor>(status.error());
+        result.borrowed_formals_.resize(result.storage_.size());
         return std::move(result);
     } catch (const std::bad_alloc&) { return fail<MidExecutor>(MidExecutionError::out_of_memory); }
       catch (...) { return fail<MidExecutor>(MidExecutionError::internal_error); }
@@ -588,6 +637,7 @@ jh::meta::expected<bool, MidExecutionError> MidExecutor::reset() noexcept {
         MidExecutor fresh{std::move(copy)};
         auto initialized = fresh.initialize_globals();
         if (!initialized) return fail<bool>(initialized.error());
+        fresh.borrowed_formals_.resize(fresh.storage_.size());
         *this = std::move(fresh);
         return true;
     } catch (const std::bad_alloc&) { return fail<bool>(MidExecutionError::out_of_memory); }
@@ -630,8 +680,24 @@ MidExecutor::RunResult MidExecutor::run(std::uint64_t budget) noexcept {
     if (!result && (result.error() == MidExecutionError::division_by_zero ||
                     result.error() == MidExecutionError::array_bounds ||
                     result.error() == MidExecutionError::target_overlap ||
-                    result.error() == MidExecutionError::explicit_trap))
-        trap_ = MidTrapInfo{result.error(), fault_origin_, fault_target_a_, fault_target_b_};
+                    result.error() == MidExecutionError::explicit_trap)) {
+        try {
+            MidTrapInfo frozen{result.error(), fault_origin_, fault_target_a_, fault_target_b_};
+            frozen.call_chain.reserve(calls_.size() + 1);
+            frozen.call_chain.push_back({std::nullopt, {}});
+            for (const auto& frame : calls_) {
+                if (frame.callee >= program_.typed.procedures.size())
+                    return fail<MidExecutionState>(MidExecutionError::invalid_ir);
+                const auto source = program_.typed.procedures[frame.callee].source_procedure;
+                if (source) frozen.call_chain.push_back({source, frame.call_origin});
+            }
+            trap_ = std::move(frozen);
+        } catch (const std::bad_alloc&) {
+            return fail<MidExecutionState>(MidExecutionError::out_of_memory);
+        } catch (...) {
+            return fail<MidExecutionState>(MidExecutionError::internal_error);
+        }
+    }
     return result;
 }
 
@@ -676,7 +742,10 @@ jh::meta::expected<MidExecutor::StepOutcome, MidExecutionError> MidExecutor::exe
     const auto ins = instructions[pc_];
     switch (ins.op) {
     case m::Op::enter_block: {
-        auto status = enter_block(ins.operand);
+        const auto& scopes = consteval_mode_ ? program_.consteval_code_scopes
+                                             : program_.code_scopes;
+        if (pc_ >= scopes.size()) return fail<StepOutcome>(MidExecutionError::invalid_ir);
+        auto status = enter_block(ins.operand, scopes[pc_]);
         if (!status) return fail<StepOutcome>(status.error());
         ++pc_;
         return StepOutcome::running;
@@ -700,16 +769,31 @@ jh::meta::expected<MidExecutor::StepOutcome, MidExecutionError> MidExecutor::exe
         const auto* call = std::get_if<h::Call>(&program_.typed.statements[ins.operand].node);
         if (!call || call->procedure >= program_.procedure_entry.size())
             return fail<StepOutcome>(MidExecutionError::invalid_ir);
-        std::vector<MidValue> args;
-        for (auto id : call->arguments) {
-            auto arg = value(id);
-            if (!arg) return fail<StepOutcome>(arg.error());
-            args.push_back(std::move(*arg));
-        }
         const auto& params = program_.typed.procedures[call->procedure].parameters;
-        if (params.size() != args.size()) return fail<StepOutcome>(MidExecutionError::invalid_ir);
-        for (std::size_t i = 0; i < params.size(); ++i) storage_[params[i]] = std::move(args[i]);
-        calls_.push_back({pc_ + 1});
+        if (!call->arguments.empty() || params.size() != call->bindings.size())
+            return fail<StepOutcome>(MidExecutionError::invalid_ir);
+        std::vector<std::variant<MidValue, Location>> captured;
+        captured.reserve(params.size());
+        for (const auto& binding : call->bindings) {
+            if (const auto* snapshot = std::get_if<h::SnapshotArgument>(&binding)) {
+                auto value_at_call = value(snapshot->value);
+                if (!value_at_call) return fail<StepOutcome>(value_at_call.error());
+                captured.emplace_back(std::move(*value_at_call));
+            } else {
+                auto location = locate(std::get<h::BorrowArgument>(binding).source);
+                if (!location) return fail<StepOutcome>(location.error());
+                captured.emplace_back(std::move(*location));
+            }
+        }
+        for (std::size_t i = 0; i < params.size(); ++i) {
+            if (params[i] >= storage_.size() || params[i] >= borrowed_formals_.size())
+                return fail<StepOutcome>(MidExecutionError::invalid_ir);
+            if (auto* snapshot = std::get_if<MidValue>(&captured[i])) {
+                borrowed_formals_[params[i]].reset();
+                storage_[params[i]] = std::move(*snapshot);
+            } else borrowed_formals_[params[i]] = std::get<Location>(std::move(captured[i]));
+        }
+        calls_.push_back({pc_ + 1, call->procedure, ins.origin});
         pc_ = program_.procedure_entry[call->procedure];
         return StepOutcome::running;
     }
@@ -723,6 +807,9 @@ jh::meta::expected<MidExecutor::StepOutcome, MidExecutionError> MidExecutor::exe
     case m::Op::return_void:
         if (consteval_mode_) return fail<StepOutcome>(MidExecutionError::invalid_effect);
         if (calls_.empty()) return fail<StepOutcome>(MidExecutionError::invalid_ir);
+        for (const auto parameter :
+             program_.typed.procedures[calls_.back().callee].parameters)
+            if (parameter < borrowed_formals_.size()) borrowed_formals_[parameter].reset();
         pc_ = calls_.back().return_pc;
         calls_.pop_back();
         return StepOutcome::running;

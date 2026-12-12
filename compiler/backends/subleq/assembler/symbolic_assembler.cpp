@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <new>
+#include <utility>
 
 namespace facio::compiler::backends::subleq_target {
 namespace {
@@ -75,6 +76,33 @@ SymbolicAssembler::assemble(const t::SymbolicProgram& source) noexcept {
             if (reason >= n_data || site >= n_data || reason == site)
                 return jh::meta::unexpected{CompileError::invalid_semantic_ast};
             image.diagnostic = DiagnosticDescriptor{n_code * 3 + reason, n_code * 3 + site};
+        }
+        if (!source.source_sites.empty() || !source.source_procedures.empty() ||
+            !source.source_calls.empty()) {
+            subleq::SourceCallMetadata metadata;
+            for (const auto& procedure : source.source_procedures) {
+                if (procedure.entry_instruction >= n_code ||
+                    procedure.return_data_cell >= n_data ||
+                    (!metadata.procedures.empty() &&
+                     procedure.entry_instruction <=
+                         source.source_procedures[metadata.procedures.size() - 1]
+                             .entry_instruction))
+                    return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                metadata.procedures.push_back({procedure.entry_instruction * 3,
+                    n_code * 3 + procedure.return_data_cell,
+                    procedure.source_id, procedure.source_name});
+            }
+            for (const auto& call : source.source_calls) {
+                if (call.continuation_instruction >= n_code ||
+                    call.caller_owner > metadata.procedures.size() ||
+                    call.callee_owner == 0 ||
+                    call.callee_owner > metadata.procedures.size() ||
+                    call.source_site_id >= source.source_sites.size())
+                    return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+                metadata.calls.push_back({call.continuation_instruction * 3,
+                    call.caller_owner, call.callee_owner, call.source_site_id});
+            }
+            image.source_calls = std::move(metadata);
         }
         for (const auto& relocation : source.data_relocations) {
             Cell address = 0;

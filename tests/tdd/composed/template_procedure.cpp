@@ -5,12 +5,14 @@
 #include "implementations/lowering/mid_executor.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string_view>
 #include <utility>
 
 namespace tests {
 namespace tt = jh::test::tiny_test;
 namespace impl = facio::compiler::implementations;
+namespace h = facio::compiler::domain::typed_ir;
 
 void two_concrete_procedure_instances_execute_independently() {
     auto compiled = facio::compiler::compile(
@@ -60,14 +62,24 @@ void instance_keys_reuse_equal_values_and_enforce_limits() {
     const auto concrete_count = reused
         ? std::ranges::count_if(reused->typed.procedures,
             [](const auto& procedure) {
-                return procedure.name == "$template$multiply$0";
+                return procedure.source_name == "$template$multiply$0";
             }) : 0;
     const bool duplicate_specialization = reused && std::ranges::any_of(
         reused->typed.procedures, [](const auto& procedure) {
-            return procedure.name == "$template$multiply$1";
+            return procedure.source_name == "$template$multiply$1";
         });
-    tt::expect(reused && concrete_count == 1 && !duplicate_specialization,
-               "equal typed values share one concrete procedure instance");
+    std::optional<h::ProcedureId> common_source;
+    bool same_source = true;
+    if (reused)
+        for (const auto& procedure : reused->typed.procedures) {
+            if (procedure.source_name != "$template$multiply$0") continue;
+            if (!procedure.source_procedure) same_source = false;
+            else if (!common_source) common_source = *procedure.source_procedure;
+            else same_source &= *common_source == *procedure.source_procedure;
+        }
+    tt::expect(reused && concrete_count == 2 && same_source &&
+               !duplicate_specialization,
+               "equal typed values share one source specialization across two live into clones");
 
     facio::compiler::CompileOptions limits{};
     limits.max_template_instances = 1;

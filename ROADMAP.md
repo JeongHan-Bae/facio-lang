@@ -12,13 +12,17 @@ HowDone progress measures these listed items, not overall product readiness.
 - [x] Select the SUBLEQ backend explicitly and write a versioned Program Image.
 - [x] Run conforming images on the independent Native and WASM `subleq-vm` with bounded host requests.
 - [x] Provide a playable Breakout Showcase compiled from FacIO source.
+- GNU89 backend
+  - [x] Define a callable state-machine interface for host-provided storage, input, output and bounded transitions.
+  - [x] Emit GNU89 code preserving FacIO Int32, value, trap and publication semantics.
+  - [x] Verify generated C and host-boundary behavior under GCC at O0 and O3.
+- Public Mid IR optimization
+  - [x] Materialize compile-time constants, fold proven scalar expressions and indexes, and simplify stable aggregate projections before backend export.
+  - [x] Remove proven trap-free dead stores and redundant local default-zero writes while preserving faults and source origins.
+  - [x] Borrow stable read-only call sources and retain snapshots when writes, input relatching or uncertain paths can invalidate them.
 
 ## Candidate toolchain products
 
-- GNU C89 backend
-  - [ ] Define a callable state-machine interface for host-provided storage, input, output and bounded transitions.
-  - [ ] Emit GNU C89 code while preserving FacIO Int32, value, trap and publication semantics.
-  - [ ] Verify the generated program against current language and host-boundary cases on a compatible C toolchain.
 - LLVM IR backend
   - [ ] Define target data-layout and host-binding rules for LLVM-supported targets.
   - [ ] Emit LLVM IR from the public Mid IR and preserve FacIO's source-level semantics.
@@ -28,24 +32,46 @@ HowDone progress measures these listed items, not overall product readiness.
   - [ ] Compose the Scanner, Parser, AST and semantic binding stages as an analyzer product.
   - [ ] Verify diagnostics on valid and invalid FacIO sources without selecting a backend.
 
-Every new backend would recompile the source for its target and expose bounded host requests; host storage and I/O remain explicit.
+Each additional backend would recompile the source for its target and expose bounded host requests; host storage and I/O remain explicit.
 LLVM IR alone is not a portable executable.
 Runtime cost and resource limits may differ between targets, while conforming source-level computation must agree.
 
+## Planned language and analysis package
+
+The following features are planned together for a future version; no release date is set.
+
+- Nominal `enum` types
+  - [ ] Define distinct enum identities and explicit conversions in both directions between an enum and `int`.
+  - [ ] Reject implicit enum/int conversions, enum arithmetic as `int`, and direct comparisons between different enum types.
+- Exhaustive `switch`
+  - [ ] Accept only an enum control expression and cases belonging to that exact enum type.
+  - [ ] Diagnose duplicate cases and missing enum members at compile time.
+- Equality-based path analysis
+  - [ ] Derive local facts from `a == b`, `a == 10`, and enum-member equality or inequality in the corresponding branch.
+  - [ ] Invalidate facts when a depended-on object changes and retain only facts shared by all reachable predecessors at a merge.
+  - [ ] Use the facts for constant propagation, equality reasoning, redundant and unreachable branch removal, and branch-aware storage analysis across `if`, `else if`, and `switch`.
+
+The first analysis stage covers equality and inequality only.
+Range inference, complex predicates, and cross-procedure relations remain separate future work.
+Current lifecycle, constant, and loop-admission checks do not infer facts from branch predicates; they keep cases that
+cannot be proved independently.
+
 ## Candidate language-core optimizations
 
-- Redundant default-zero writes
-  - [ ] Prove a complete first overwrite before every observable use on every reachable path.
-  - [ ] Omit the physical zero write only when that proof preserves default-initialization behavior.
-- Constant propagation and folding
-  - [ ] Extend value proofs through immutable copies and pure expressions without dropping faults or host events.
-  - [ ] Keep an inferred value distinct from a source `const` and from template-argument eligibility.
+- Broader value propagation
+  - [ ] Extend value-version proofs through additional immutable-copy and control-flow cases without dropping faults or host events.
 - Physical copy elision
   - [ ] Identify storage reuse that preserves independent by-value behavior after later writes.
   - [ ] Verify the same values, traps and publications before and after elision.
 
 FacIO specifies value behavior, not a required number of machine copy instructions.
 Floating-point syntax and semantics are not planned at present; the current Breakout example uses integer fixed-point values with an explicit scale.
+
+## Candidate backend optimizations
+
+- GNU89 control-flow cleanup
+  - [ ] Remove transparent jumps left by eliminated stores when the target is the next executable block.
+  - [ ] Verify that the generated C keeps the same values, faults, publication events and budget-resume behavior at O0 and O3.
 
 ## Possible repository organization
 

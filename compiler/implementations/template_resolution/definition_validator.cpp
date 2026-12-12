@@ -303,6 +303,12 @@ private:
                 if (!checked) return checked;
             }
         } else if (const auto* branch = std::get_if<a::If>(&statement.node)) {
+            std::optional<ScopeFrame> header_scope;
+            if (branch->header) {
+                header_scope.emplace(scopes_);
+                auto checked = check_header(*branch->header);
+                if (!checked) return checked;
+            }
             auto condition = check_expression(branch->condition);
             if (!condition) return condition;
             auto then_branch = check_block(branch->then_block, true, depth + 1);
@@ -314,6 +320,16 @@ private:
             if (!condition) return condition;
             LoopFrame active{loop_depth_};
             return check_block(loop->body, true, depth + 1);
+        } else if (const auto* loop = std::get_if<a::For>(&statement.node)) {
+            ScopeFrame header_scope{scopes_};
+            auto header = check_header(loop->header);
+            if (!header) return header;
+            auto condition = check_expression(loop->condition);
+            if (!condition) return condition;
+            LoopFrame active{loop_depth_};
+            auto body = check_block(loop->body, true, depth + 1);
+            if (!body) return body;
+            return check_statement(loop->step, depth + 1);
         } else if (const auto* returned = std::get_if<a::Return>(&statement.node)) {
             if (runtime_body_ && returned->value)
                 return error(CompileError::type_mismatch, statement.source);
@@ -330,6 +346,23 @@ private:
                    !runtime_body_) {
             return error(CompileError::consteval_effect, statement.source);
         }
+        return true;
+    }
+
+    Result check_header(const a::VariableDecl& header) {
+        auto type = check_type(header.type);
+        if (!type) return type;
+        if (header.extent) {
+            auto extent = check_expression(*header.extent);
+            if (!extent) return extent;
+        }
+        if (header.initializer) {
+            auto initializer = check_expression(*header.initializer);
+            if (!initializer) return initializer;
+        }
+        if (host_visible_.contains(header.name) ||
+            !scopes_.back().insert(header.name).second)
+            return error(CompileError::duplicate_name, header.source);
         return true;
     }
 
@@ -477,6 +510,30 @@ private:
             result.saw_write = body.saw_write;
             result.repeated = body.repeated;
             result.missing_return = body.missing_return;
+            return result;
+        }
+        if (const auto* loop = std::get_if<a::For>(&statement.node)) {
+            const auto [take_body, take_exit] = condition_edges(loop->condition);
+            std::uint8_t at_head = incoming;
+            OutputFlow body;
+            OutputFlow step;
+            if (take_body) {
+                for (;;) {
+                    body = output_block(loop->body, formal, at_head);
+                    step = output_statement(loop->step, formal,
+                        static_cast<std::uint8_t>(body.normal | body.continued));
+                    const auto next = static_cast<std::uint8_t>(at_head | step.normal);
+                    if (next == at_head) break;
+                    at_head = next;
+                }
+            }
+            OutputFlow result;
+            result.normal = static_cast<std::uint8_t>(
+                (take_exit ? at_head : 0) | body.broken | step.broken);
+            result.returned = static_cast<std::uint8_t>(body.returned | step.returned);
+            result.saw_write = body.saw_write || step.saw_write;
+            result.repeated = body.repeated ? body.repeated : step.repeated;
+            result.missing_return = body.missing_return ? body.missing_return : step.missing_return;
             return result;
         }
         if (std::holds_alternative<a::Return>(statement.node)) {

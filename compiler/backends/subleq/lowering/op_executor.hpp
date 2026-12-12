@@ -48,9 +48,10 @@ public:
 private:
     struct PathStep { std::string field; std::int32_t index = -1; bool is_index = false; };
     struct Location { backends::subleq_target::op_ir::SymbolId root; std::vector<PathStep> path; };
-    struct Frame { std::uint32_t return_pc; };
+    struct Frame { std::uint32_t return_pc; op_ir::ProcedureId callee; };
     backends::subleq_target::op_ir::Program program_;
     std::vector<OpValue> storage_;
+    std::vector<std::optional<Location>> borrowed_formals_;
     std::vector<OpValue> pending_inputs_;
     std::vector<std::optional<OpValue>> values_;
     std::vector<std::optional<Location>> places_;
@@ -70,7 +71,7 @@ private:
     [[nodiscard]] ValueResult read(const Location& location) const;
     [[nodiscard]] Status write(const Location& location, OpValue value);
     [[nodiscard]] Status latch_inputs();
-    [[nodiscard]] RunResult step() noexcept;
+    [[nodiscard]] RunResult step();
     [[nodiscard]] const OpValue* get(backends::subleq_target::op_ir::ValueId id) const noexcept;
     [[nodiscard]] const Location* get(backends::subleq_target::op_ir::PlaceId id) const noexcept;
 };

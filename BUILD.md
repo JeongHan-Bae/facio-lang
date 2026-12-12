@@ -17,8 +17,10 @@ The repository does **not** fetch every dependency library through CMake. Each e
 
 The CMake presets place their fetched sources under `.deps/` (Native Debug, Native Release, Compiler-only,
 Language-only and Runtime-only use separate build directories); the WASM build script uses `.deps/wasm`. The root `.gitignore` excludes `/.deps/`, and no file
-inside it is tracked. The `language-only` preset fetches JH-Toolkit but does not configure nlohmann_json or the SUBLEQ
-backend. A populated cache can be used with `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`; a fresh configuration needs network
+inside it is tracked. The `language-only` preset fetches JH-Toolkit and builds only the language core and its tests.
+Compiler Flex/Bison are common front-end tools. The SUBLEQ compiler backend alone acquires nlohmann_json for its JSON
+writer; a Native Runtime build acquires it independently for image loading. A GNU89-only compiler build does not
+configure nlohmann_json. A populated cache can be used with `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`; a fresh configuration needs network
 access to acquire the CMake-managed sources.
 
 Toolchains and test browsers are separate from these libraries. CMake **finds but does not install** Flex, Bison and the
@@ -30,6 +32,21 @@ checks that version; it does not download the SDK. `.github/workflows/test-scrip
 before running browser tests. These setup steps are not a single CMake dependency pull.
 
 ## Native products
+
+`FACIO_COMPILER_BACKENDS` is a CMake list. By default it is `subleq;gnu89`; an explicitly empty list, duplicate name,
+or unknown name fails configuration. To build a single CLI target backend:
+
+```sh
+cmake -S . -B build-gnu89-only -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUBLEQ_BUILD_RUNTIME=OFF -DFACIO_COMPILER_BACKENDS=gnu89
+cmake --build build-gnu89-only --target facioc
+
+cmake -S . -B build-subleq-only -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUBLEQ_BUILD_RUNTIME=OFF -DFACIO_COMPILER_BACKENDS=subleq
+cmake --build build-subleq-only --target facioc
+```
+
+Only selected backend directories, writers, and adapters are configured. `FACIO_BUILD_CLI=OFF` keeps the language core
+and its tests without a backend or CLI, as in the `language-only` preset. The CLI accepts only targets included in its
+build; an unbuilt target is reported as unsupported.
 
 ```sh
 cmake --preset language-only
@@ -44,17 +61,21 @@ cmake --preset runtime-only
 cmake --build --preset runtime-only
 ctest --test-dir build-runtime --output-on-failure
 
-./build-compiler/compiler/facioc --target subleq examples/counter/minimal.facio -o build-compiler/minimal.subleq.json
-./build-runtime/runtime/subleq-vm build-compiler/minimal.subleq.json
+./build-compiler/compiler/facioc --target subleq examples/hello_world/hello_world.facio -o build-compiler/hello_world.subleq.json
+./build-runtime/runtime/subleq-vm build-compiler/hello_world.subleq.json
+
+./build-compiler/compiler/facioc --target gnu89 tests/fixtures/scope_trace.facio -o build-compiler/compiler/gnu89-scope-trace.c
+cc -std=gnu89 -pedantic-errors -Wall -Wextra -Werror -O0 -c build-compiler/compiler/gnu89-scope-trace.c -o build-compiler/scope-trace.o
+cc -std=gnu89 -pedantic-errors -Wall -Wextra -Werror -O0 -Ibuild-compiler/compiler tests/fixtures/gnu89_scope_trace_host.c build-compiler/scope-trace.o -o build-compiler/scope-trace-host
+./build-compiler/scope-trace-host
 ```
 
-The minimal example publishes one frame event and halts. By default the Native CLI prints `FRAME_READY` followed by
-`HALTED`, plus readable output values when present, such as `OUTPUT result=[42]`. Use
+The Hello World example publishes `reply = 42`, then halts. The Native CLI prints `FRAME_READY`,
+`OUTPUT reply=[42]`, then `HALTED`. Use
 `subleq-vm --trace <program.subleq.json>` to add PC and Guest Cycle Count to each status and show intermediate budget
 returns. Errors and source-located language traps remain visible in both modes. The WASM Runner writes no status
 lines; [Node machine tests](tests/wasm-node/) inspect its state directly, including the independently
-authored [VM fixture](tests/fixtures/runtime/independent-image.json). The browser page shows only the Breakout game
-and its controls.
+authored [VM fixture](tests/fixtures/runtime/independent-image.json). The browser page presents Breakout state and controls.
 
 Install each product separately:
 
@@ -79,20 +100,37 @@ cmake --build --preset native-release --parallel 4
 ctest --test-dir build-native-release --output-on-failure
 ```
 
-The Release preset exports `build-native-release/compile_commands.json` so the effective flags for the VM and the
-BDD executables that compile the header-only Machine can be checked. It uses an isolated `.deps/native-release` build
-directory and applies one Release policy to JH-Toolkit and FacIO Native targets. CMake supplies `-O3`; the project adds
-`-ftree-vectorize`, `-funroll-loops` and `-fno-omit-frame-pointer`, with `-march=native` when supported. The `native`
+The Release preset exports `build-native-release/compile_commands.json` so the effective flags for the compiler CLI,
+compiler libraries, VM, and BDD executables that compile the header-only Machine can be checked. It uses an isolated
+`.deps/native-release` build directory. `FACIO_NATIVE_RELEASE_OPTIMIZATION=ON` applies one native Release policy to
+JH-Toolkit and FacIO targets: CMake Release supplies `-O3`, and the project adds `-ftree-vectorize`, `-funroll-loops`
+and `-fno-omit-frame-pointer`, with
+`-march=native` when supported. JH-Toolkit's own option injection is disabled to avoid a second set of flags. The `native`
 preset remains the Debug build.
 
 Flex/Bison generate scanner and parser files only in the build tree. The separate `facio_language` target contains
 Scanner, Parser, Semantic AST, High IR and Mid IR language work and can be built without the SUBLEQ backend. Public
-`compile()` returns Mid IR. The `facioc` entry requires `--target subleq`, then uses the `facio_subleq_backend`
-TargetBackend Port and a JSON ArtifactWriter Port that writes to `std::ostream`. Missing or unknown targets are
+`compile()` returns Mid IR. The `facioc` entry requires an explicit selected target. Each backend's `pipeline.hpp`
+collects its generator and a `Writer` alias. The SUBLEQ pipeline uses a JSON ArtifactWriter; the GNU89 pipeline writes
+a standalone C translation unit. The C artifact provides six host API functions and supports a
+`FACIO_DECLARATIONS_ONLY` include in a separate host translation unit. Missing or unknown targets are
 rejected. The Language-only preset builds the real-source target-Port and ostream-writer tests without linking
 machine-spec, the SUBLEQ backend or JSON. These boundaries are described in the [architecture](docs/architecture.md). The VM
 owns bounded execution, input versions, immutable published frames, reset, halt and structured language traps through
 its three Runtime Ports.
+
+The `mid-projection-composed`, `mid-dead-stores-composed`, `mid-reachability-unit` and `mid-transparent-scopes-composed` tests inspect the exported language Mid IR
+without a target backend. Runtime reachability and typed-graph pruning run after `into` expansion and before the
+language core exports Mid IR; the backend does not decide whether a procedure body is executable.
+`mid-optimization-differential` compares the final Mid IR under single-step and large instruction budgets. The
+`gnu89-breakout-projection-replay` test emits one public Mid IR and GNU89 artifact, builds that C under O0 and O3,
+and compares complete published frames across the C compiler settings and execution budgets. Reproduce these
+focused checks with:
+
+```sh
+cmake --build build-compiler --target facio-mid-projection-composed facio-mid-dead-stores-composed facio-mid-reachability-unit facio-mid-optimization-differential facio-breakout-o0-host facio-breakout-o3-host
+ctest --test-dir build-compiler --output-on-failure -R '^(mid-projection-composed|mid-dead-stores-composed|mid-reachability-unit|mid-optimization-differential|gnu89-breakout-projection-replay)$'
+```
 
 ## Configurable machine limits
 

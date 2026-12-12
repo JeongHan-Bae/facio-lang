@@ -1,0 +1,14 @@
+input int sample;
+output int seen;
+
+procedure private_case(const int v) {
+    present();
+    seen = 10 * v + sample;
+    present();
+}
+
+{
+    int local = sample;
+    private_case(local);
+}
+halt();

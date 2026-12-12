@@ -1,0 +1,14 @@
+struct Pair { int x; int y; };
+output int result;
+procedure change(const Pair v, into int dst) {
+    result = v.x;
+    dst = 9;
+}
+{
+    Pair a;
+    int other;
+    a.x = 7;
+    change(a, other);
+}
+present();
+halt();

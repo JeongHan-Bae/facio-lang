@@ -6,12 +6,17 @@ import { fileURLToPath } from 'node:url';
  * @typedef {{ address: number, length: number, access: 'read' | 'write' }} ExportBinding
  * @typedef {{ begin: number, end: number }} SourceSite
  * @typedef {{ reason_address: number, site_address: number }} Diagnostic
+ * @typedef {{ entry_point: number, return_address_cell: number,
+ *   source_id: number | null, source_name: string }} SourceProcedure
+ * @typedef {{ continuation_point: number, caller_owner: number,
+ *   callee_owner: number, source_site_id: number }} SourceCall
  * @typedef {{
  *   image: number[],
  *   machine: { memory_cells: number, entry_point: number },
  *   exports: Record<string, ExportBinding>,
  *   source_sites?: SourceSite[],
  *   diagnostic?: Diagnostic
+ *   source_calls?: { procedures: SourceProcedure[], calls: SourceCall[] }
  * }} ProgramImage
  */
 

@@ -2,10 +2,6 @@
 #include <jh/test/tiny_test/tiny_test.hpp>
 #include "backends/subleq/assembler/symbolic_assembler.hpp"
 
-#ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-#include <subleq/runtime/machine.hpp>
-#endif
-
 namespace tests {
 namespace tt = jh::test::tiny_test;
 namespace t = facio::compiler::backends::subleq_target::symbolic;
@@ -137,28 +133,6 @@ void bounded_metadata() {
                "two individually valid overlapping exports cannot exceed total frame resource budget");
 }
 
-#ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-void native_execution() {
-    auto assembled = facio::compiler::backends::subleq_target::SymbolicAssembler{}.assemble(fixture());
-    tt::expect(bool(assembled), "native fixture assembles");
-    if (!assembled) return;
-    subleq::runtime::Machine machine;
-    auto loaded = machine.load(*assembled);
-    tt::expect(bool(loaded), "native machine accepts generated image");
-    if (!loaded) return;
-    auto first = machine.run(1);
-    tt::expect(first && first->status == subleq::runtime::Status::budget_exhausted &&
-               machine.memory()[11] == 5 && machine.pc() == 3,
-               "first real SUBLEQ instruction updates exported value");
-    auto second = machine.run(1);
-    tt::expect(second && second->status == subleq::runtime::Status::frame_ready &&
-               machine.memory()[11] == 5 && machine.pc() == 6,
-               "present event preserves result across instruction budget boundary");
-    auto third = machine.run(1);
-    tt::expect(third && third->status == subleq::runtime::Status::halted,
-               "resume from present reaches normal halt");
-}
-#endif
 }
 
 template<> struct jh::test::tiny_test::test<"symbolic addresses">
@@ -173,22 +147,6 @@ template<> struct jh::test::tiny_test::test<"symbolic diagnostic metadata">
     : jh::test::tiny_test::test_definition<"symbolic diagnostic metadata", &tests::diagnostic_metadata_validation> {};
 template<> struct jh::test::tiny_test::test<"symbolic metadata limits">
     : jh::test::tiny_test::test_definition<"symbolic metadata limits", &tests::bounded_metadata> {};
-#ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-template<> struct jh::test::tiny_test::test<"symbolic native execution">
-    : jh::test::tiny_test::test_definition<"symbolic native execution", &tests::native_execution> {};
-#endif
-
-#ifdef SUBLEQ_TEST_NATIVE_RUNTIME
-template<> struct jh::test::tiny_test::session<"symbolic assembler"> :
-    jh::test::tiny_test::session_definition<"symbolic assembler",
-        jh::test::tiny_test::test<"symbolic addresses">,
-        jh::test::tiny_test::test<"symbolic instruction cell">,
-        jh::test::tiny_test::test<"symbolic data relocation">,
-        jh::test::tiny_test::test<"symbolic invalid references">,
-        jh::test::tiny_test::test<"symbolic diagnostic metadata">,
-        jh::test::tiny_test::test<"symbolic metadata limits">,
-        jh::test::tiny_test::test<"symbolic native execution">> {};
-#else
 template<> struct jh::test::tiny_test::session<"symbolic assembler"> :
     jh::test::tiny_test::session_definition<"symbolic assembler",
         jh::test::tiny_test::test<"symbolic addresses">,
@@ -197,5 +155,4 @@ template<> struct jh::test::tiny_test::session<"symbolic assembler"> :
         jh::test::tiny_test::test<"symbolic invalid references">,
         jh::test::tiny_test::test<"symbolic diagnostic metadata">,
         jh::test::tiny_test::test<"symbolic metadata limits">> {};
-#endif
 namespace tests { [[maybe_unused]] const tt::session<"symbolic assembler"> registered{}; }

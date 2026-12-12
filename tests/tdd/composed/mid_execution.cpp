@@ -68,10 +68,10 @@ void basic_suspend_and_resume() {
                "reset clears guest state while Host-owned historical frame remains unchanged");
 }
 
-void l1_projection_trap() {
+void projection_trap() {
     auto machine = load("struct Pair { int x; int y; }; output int result; int divisor; "
         "result = Pair { x: 3, y: 1 / divisor }.x;");
-    tt::expect(bool(machine), "L1 source lowers");
+    tt::expect(bool(machine), "projection source lowers");
     if (!machine) return;
     auto result = machine->run(100);
     tt::expect(!result && result.error() == MidExecutionError::division_by_zero,
@@ -79,7 +79,7 @@ void l1_projection_trap() {
     tt::expect(machine->storage()[0].scalar == 0, "target remains unchanged after construction trap");
 }
 
-void l2_left_trap_and_short_circuit() {
+void left_trap_and_short_circuit() {
     auto machine = load("struct Pair { int x; int y; }; input int divisor; output bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
     tt::expect(bool(machine), "boolean Output root is a supported boundary value");
@@ -94,14 +94,14 @@ void l2_left_trap_and_short_circuit() {
     tt::expect(!machine, "int/bool assignment remains strict");
     machine = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    tt::expect(bool(machine), "L2 valid source lowers");
+    tt::expect(bool(machine), "short-circuit valid source lowers");
     if (!machine) return;
     auto red = machine->run(100);
     tt::expect(!red && red.error() == MidExecutionError::division_by_zero,
                "left construction trap survives short circuit");
     auto safe = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    if (!safe) { tt::expect(false, "safe L2 source loads"); return; }
+    if (!safe) { tt::expect(false, "safe short-circuit source loads"); return; }
     auto input = safe->submit_input(0, MidValue{0, 1});
     tt::expect(bool(input), "host provides nonzero divisor");
     auto green = safe->run(100);
@@ -115,11 +115,11 @@ void l2_left_trap_and_short_circuit() {
                "true OR skips right divide-by-zero in explicit value flow");
 }
 
-void l3_overlap_before_rhs() {
+void overlap_before_rhs() {
     auto machine = load("struct Inputs { int i; int j; int divisor; }; "
         "input Inputs inputs; output int data[2]; "
         "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
-    tt::expect(bool(machine), "L3 source lowers");
+    tt::expect(bool(machine), "overlap source lowers");
     if (!machine) return;
     auto result = machine->run(100);
     tt::expect(!result && result.error() == MidExecutionError::target_overlap,
@@ -144,10 +144,10 @@ void l3_overlap_before_rhs() {
                "all target locations finish before disjointness check");
 }
 
-void l4_partial_commit() {
+void failed_assignment_commit() {
     auto machine = load("struct Result { int x; int y; }; output Result result; int divisor; "
         "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
-    tt::expect(bool(machine), "L4 source lowers");
+    tt::expect(bool(machine), "assignment atomicity source lowers");
     if (!machine) return;
     auto result = machine->run(100);
     tt::expect(!result && result.error() == MidExecutionError::division_by_zero,
@@ -157,9 +157,9 @@ void l4_partial_commit() {
                "current assignment rolls back while earlier statement stays committed");
 }
 
-void l5_snapshot_values() {
+void repeated_value_snapshot() {
     auto machine = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");
-    tt::expect(bool(machine), "L5 array source lowers");
+    tt::expect(bool(machine), "snapshot array source lowers");
     if (!machine) return;
     auto state = machine->run(100);
     const auto* array = output(*machine, "a");
@@ -167,21 +167,27 @@ void l5_snapshot_values() {
                array->elements.size() == 3 && array->elements[0].scalar == 2 &&
                array->elements[1].scalar == 2 && array->elements[2].scalar == 2,
                "repeat value reads old a[0] once before whole-value commit");
+}
+
+void unpack_value_snapshot() {
     auto swapped = load("struct Pair { int x; int y; }; output Pair p; "
         "p = Pair { x: 1, y: 2 }; unpack { x:p.y, y:p.x } = p; present();");
-    tt::expect(bool(swapped), "L5 unpack source lowers");
+    tt::expect(bool(swapped), "snapshot unpack source lowers");
     if (!swapped) return;
-    state = swapped->run(100);
+    auto state = swapped->run(100);
     const auto* pair = output(*swapped, "p");
     const auto* x = pair ? field(*pair, "x") : nullptr;
     const auto* y = pair ? field(*pair, "y") : nullptr;
     tt::expect(state && *state == MidExecutionState::presented && x && y &&
                x->scalar == 2 && y->scalar == 1, "unpack swap uses source snapshot");
+}
+
+void parallel_array_snapshot() {
     auto arrays = load("struct Arrays { int a[2]; int b[2]; }; output Arrays result; "
         "result.a = [1,2]; result.b = [3,4]; "
         "(result.a,result.b) = (result.b,result.a); present();");
     if (!arrays) { tt::expect(false, "array swap source lowers"); return; }
-    state = arrays->run(100);
+    auto state = arrays->run(100);
     const auto* values = output(*arrays, "result");
     const auto* a = values ? field(*values, "a") : nullptr;
     const auto* b = values ? field(*values, "b") : nullptr;
@@ -191,10 +197,10 @@ void l5_snapshot_values() {
                "whole-array parallel swap uses both old snapshots");
 }
 
-void l6_procedure_lifecycle() {
+void procedure_lifecycle() {
     auto machine = load("output int x; procedure f() { int local = 0; local += 1; "
         "present(); local += 1; x = local; } f(); f(); halt();");
-    tt::expect(bool(machine), "L6 source lowers");
+    tt::expect(bool(machine), "procedure lifecycle source lowers");
     if (!machine) return;
     auto first = machine->run(100);
     tt::expect(first && *first == MidExecutionState::presented, "first call suspends");
@@ -205,6 +211,9 @@ void l6_procedure_lifecycle() {
     auto final = machine->run(100);
     tt::expect(final && *final == MidExecutionState::halted && machine->storage()[0].scalar == 2,
                "second call reinitializes local before final halt");
+}
+
+void callee_halt_terminates_program() {
     auto callee_halt = load("output int x; procedure f() { halt(); } f(); x = 1;");
     if (!callee_halt) { tt::expect(false, "callee halt source loads"); return; }
     auto stopped = callee_halt->run(100);
@@ -212,18 +221,21 @@ void l6_procedure_lifecycle() {
                "callee halt terminates program rather than returning");
 }
 
-void l7_bounds_and_paths() {
+void dynamic_array_bounds() {
     auto bounds = load("input int i; output int data[2]; data[i] = 1;");
-    tt::expect(bool(bounds), "L7 bounds source lowers");
+    tt::expect(bool(bounds), "dynamic index bounds source lowers");
     if (!bounds) return;
     auto input = bounds->submit_input(0, MidValue{0, 2});
     tt::expect(bool(input), "out-of-range input accepted by host boundary");
     auto red = bounds->run(100);
     tt::expect(!red && red.error() == MidExecutionError::array_bounds,
                "array's own bound checked before address use");
+}
+
+void distinct_fields_do_not_overlap() {
     auto paths = load("struct Pair { int x; int y; }; input int i; output Pair data[1]; "
         "(data[i].x, data[i].y) = (1,2); present();");
-    if (!paths) { tt::expect(false, "L7 path source lowers"); return; }
+    if (!paths) { tt::expect(false, "dynamic index path source lowers"); return; }
     auto green = paths->run(100);
     const auto* data = output(*paths, "data");
     const auto* x = data && !data->elements.empty() ? field(data->elements[0], "x") : nullptr;
@@ -233,7 +245,7 @@ void l7_bounds_and_paths() {
                "same array element's different fields do not overlap");
 }
 
-void input_versions_and_suspend_priority() {
+void yield_preserves_input_version() {
     auto machine = load("input int direction; output int x; "
         "x = direction; yield(); x = direction; present(); x = direction; present();");
     tt::expect(bool(machine), "versioned input source lowers");
@@ -251,6 +263,9 @@ void input_versions_and_suspend_priority() {
     tt::expect(third && *third == MidExecutionState::presented && after && after->scalar == 2,
                "new version is latched after present boundary");
 
+}
+
+void wait_input_for_new_version() {
     auto waiting = load("input int direction; output int x; wait_input(); x = direction; present();");
     if (!waiting) { tt::expect(false, "wait_input source lowers"); return; }
     auto blocked = waiting->run(100);
@@ -262,6 +277,9 @@ void input_versions_and_suspend_priority() {
     tt::expect(resumed && *resumed == MidExecutionState::presented && resumed_x && resumed_x->scalar == 3,
                "wait_input resumes with one latched complete version");
 
+}
+
+void whole_input_root_latches() {
     auto grouped = load("struct Operands { int a; int b; }; input Operands operands; "
         "output int sum; sum = operands.a + operands.b; present();");
     if (!grouped) { tt::expect(false, "two-input source lowers"); return; }
@@ -272,6 +290,9 @@ void input_versions_and_suspend_priority() {
     const auto* sum = output(*grouped, "sum");
     tt::expect(frame && *frame == MidExecutionState::presented && sum && sum->scalar == 5,
                "whole input batch latches at start of tick");
+}
+
+void latest_pending_input_version() {
     auto latest = load("input int direction; output int x; yield(); wait_input(); x = direction; present();");
     if (!latest) { tt::expect(false, "latest pending version source lowers"); return; }
     auto yielded = latest->run(100);
@@ -356,7 +377,7 @@ void nested_control_priority() {
                "continue rechecks condition; else-if break skips later update");
 }
 
-void terminal_trap_and_zero_budget() {
+void zero_budget_preserves_pending_input() {
     auto ready = load("input int value; output int x; x = value; present();");
     tt::expect(bool(ready), "zero-budget input source lowers");
     if (ready) {
@@ -371,6 +392,9 @@ void terminal_trap_and_zero_budget() {
         tt::expect(active && *active == MidExecutionState::presented && x && x->scalar == 3,
                    "first positive budget latches pending input exactly once");
     }
+}
+
+void trap_remains_terminal_across_budgets() {
     auto machine = load("input int divisor; output int x; x = 1 / divisor; present();");
     tt::expect(bool(machine), "terminal-state source lowers");
     if (!machine) return;
@@ -404,22 +428,36 @@ void terminal_trap_and_zero_budget() {
 
 template<> struct jh::test::tiny_test::test<"mid basic suspend">
     : jh::test::tiny_test::test_definition<"mid basic suspend", &tests::basic_suspend_and_resume> {};
-template<> struct jh::test::tiny_test::test<"L1 runtime projection">
-    : jh::test::tiny_test::test_definition<"L1 runtime projection", &tests::l1_projection_trap> {};
-template<> struct jh::test::tiny_test::test<"L2 runtime short circuit">
-    : jh::test::tiny_test::test_definition<"L2 runtime short circuit", &tests::l2_left_trap_and_short_circuit> {};
-template<> struct jh::test::tiny_test::test<"L3 overlap priority">
-    : jh::test::tiny_test::test_definition<"L3 overlap priority", &tests::l3_overlap_before_rhs> {};
-template<> struct jh::test::tiny_test::test<"L4 atomic commit">
-    : jh::test::tiny_test::test_definition<"L4 atomic commit", &tests::l4_partial_commit> {};
-template<> struct jh::test::tiny_test::test<"L5 snapshots">
-    : jh::test::tiny_test::test_definition<"L5 snapshots", &tests::l5_snapshot_values> {};
-template<> struct jh::test::tiny_test::test<"L6 procedure lifecycle">
-    : jh::test::tiny_test::test_definition<"L6 procedure lifecycle", &tests::l6_procedure_lifecycle> {};
-template<> struct jh::test::tiny_test::test<"L7 bounds and paths">
-    : jh::test::tiny_test::test_definition<"L7 bounds and paths", &tests::l7_bounds_and_paths> {};
-template<> struct jh::test::tiny_test::test<"mid input versions">
-    : jh::test::tiny_test::test_definition<"mid input versions", &tests::input_versions_and_suspend_priority> {};
+template<> struct jh::test::tiny_test::test<"runtime projection fault">
+    : jh::test::tiny_test::test_definition<"runtime projection fault", &tests::projection_trap> {};
+template<> struct jh::test::tiny_test::test<"runtime short-circuit order">
+    : jh::test::tiny_test::test_definition<"runtime short-circuit order", &tests::left_trap_and_short_circuit> {};
+template<> struct jh::test::tiny_test::test<"target overlap before RHS">
+    : jh::test::tiny_test::test_definition<"target overlap before RHS", &tests::overlap_before_rhs> {};
+template<> struct jh::test::tiny_test::test<"failed assignment commit">
+    : jh::test::tiny_test::test_definition<"failed assignment commit", &tests::failed_assignment_commit> {};
+template<> struct jh::test::tiny_test::test<"repeated value snapshot">
+    : jh::test::tiny_test::test_definition<"repeated value snapshot", &tests::repeated_value_snapshot> {};
+template<> struct jh::test::tiny_test::test<"unpack value snapshot">
+    : jh::test::tiny_test::test_definition<"unpack value snapshot", &tests::unpack_value_snapshot> {};
+template<> struct jh::test::tiny_test::test<"parallel array snapshot">
+    : jh::test::tiny_test::test_definition<"parallel array snapshot", &tests::parallel_array_snapshot> {};
+template<> struct jh::test::tiny_test::test<"procedure instance lifetime">
+    : jh::test::tiny_test::test_definition<"procedure instance lifetime", &tests::procedure_lifecycle> {};
+template<> struct jh::test::tiny_test::test<"callee halt terminates program">
+    : jh::test::tiny_test::test_definition<"callee halt terminates program", &tests::callee_halt_terminates_program> {};
+template<> struct jh::test::tiny_test::test<"dynamic array bounds">
+    : jh::test::tiny_test::test_definition<"dynamic array bounds", &tests::dynamic_array_bounds> {};
+template<> struct jh::test::tiny_test::test<"distinct fields do not overlap">
+    : jh::test::tiny_test::test_definition<"distinct fields do not overlap", &tests::distinct_fields_do_not_overlap> {};
+template<> struct jh::test::tiny_test::test<"yield preserves input version">
+    : jh::test::tiny_test::test_definition<"yield preserves input version", &tests::yield_preserves_input_version> {};
+template<> struct jh::test::tiny_test::test<"wait for new input version">
+    : jh::test::tiny_test::test_definition<"wait for new input version", &tests::wait_input_for_new_version> {};
+template<> struct jh::test::tiny_test::test<"whole input root latches">
+    : jh::test::tiny_test::test_definition<"whole input root latches", &tests::whole_input_root_latches> {};
+template<> struct jh::test::tiny_test::test<"latest pending input version">
+    : jh::test::tiny_test::test_definition<"latest pending input version", &tests::latest_pending_input_version> {};
 template<> struct jh::test::tiny_test::test<"mid single-root boundary">
     : jh::test::tiny_test::test_definition<"mid single-root boundary",
         &tests::program_boundary_publishes_complete_root> {};
@@ -427,21 +465,31 @@ template<> struct jh::test::tiny_test::test<"mid budget slices">
     : jh::test::tiny_test::test_definition<"mid budget slices", &tests::middle_budget_slices> {};
 template<> struct jh::test::tiny_test::test<"mid nested control">
     : jh::test::tiny_test::test_definition<"mid nested control", &tests::nested_control_priority> {};
-template<> struct jh::test::tiny_test::test<"mid sticky trap and zero budget">
-    : jh::test::tiny_test::test_definition<"mid sticky trap and zero budget", &tests::terminal_trap_and_zero_budget> {};
+template<> struct jh::test::tiny_test::test<"zero budget preserves pending input">
+    : jh::test::tiny_test::test_definition<"zero budget preserves pending input", &tests::zero_budget_preserves_pending_input> {};
+template<> struct jh::test::tiny_test::test<"trap remains terminal across budgets">
+    : jh::test::tiny_test::test_definition<"trap remains terminal across budgets", &tests::trap_remains_terminal_across_budgets> {};
 template<> struct jh::test::tiny_test::session<"mid execution composed"> :
     jh::test::tiny_test::session_definition<"mid execution composed",
         jh::test::tiny_test::test<"mid basic suspend">,
-        jh::test::tiny_test::test<"L1 runtime projection">,
-        jh::test::tiny_test::test<"L2 runtime short circuit">,
-        jh::test::tiny_test::test<"L3 overlap priority">,
-        jh::test::tiny_test::test<"L4 atomic commit">,
-        jh::test::tiny_test::test<"L5 snapshots">,
-        jh::test::tiny_test::test<"L6 procedure lifecycle">,
-        jh::test::tiny_test::test<"L7 bounds and paths">,
-        jh::test::tiny_test::test<"mid input versions">,
+        jh::test::tiny_test::test<"runtime projection fault">,
+        jh::test::tiny_test::test<"runtime short-circuit order">,
+        jh::test::tiny_test::test<"target overlap before RHS">,
+        jh::test::tiny_test::test<"failed assignment commit">,
+        jh::test::tiny_test::test<"repeated value snapshot">,
+        jh::test::tiny_test::test<"unpack value snapshot">,
+        jh::test::tiny_test::test<"parallel array snapshot">,
+        jh::test::tiny_test::test<"procedure instance lifetime">,
+        jh::test::tiny_test::test<"callee halt terminates program">,
+        jh::test::tiny_test::test<"dynamic array bounds">,
+        jh::test::tiny_test::test<"distinct fields do not overlap">,
+        jh::test::tiny_test::test<"yield preserves input version">,
+        jh::test::tiny_test::test<"wait for new input version">,
+        jh::test::tiny_test::test<"whole input root latches">,
+        jh::test::tiny_test::test<"latest pending input version">,
         jh::test::tiny_test::test<"mid single-root boundary">,
         jh::test::tiny_test::test<"mid budget slices">,
         jh::test::tiny_test::test<"mid nested control">,
-        jh::test::tiny_test::test<"mid sticky trap and zero budget">> {};
+        jh::test::tiny_test::test<"zero budget preserves pending input">,
+        jh::test::tiny_test::test<"trap remains terminal across budgets">> {};
 namespace tests { [[maybe_unused]] const tt::session<"mid execution composed"> registered{}; }

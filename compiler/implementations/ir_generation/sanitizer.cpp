@@ -309,11 +309,18 @@ HighIrSanitizer::validate_calls(const domain::typed_ir::Program& program) noexce
                             pending.push_back({Kind::value, argument});
                     } else if (const auto* branch = std::get_if<h::If>(&node)) {
                         pending.push_back({Kind::value, branch->condition});
+                        if (branch->header_block)
+                            pending.push_back({Kind::block, *branch->header_block});
                         pending.push_back({Kind::block, branch->then_block});
                         if (branch->else_branch)
                             pending.push_back({Kind::statement, *branch->else_branch});
                     } else if (const auto* loop = std::get_if<h::While>(&node)) {
                         pending.push_back({Kind::value, loop->condition});
+                        pending.push_back({Kind::block, loop->body});
+                    } else if (const auto* loop = std::get_if<h::For>(&node)) {
+                        pending.push_back({Kind::block, loop->header_block});
+                        pending.push_back({Kind::value, loop->condition});
+                        pending.push_back({Kind::statement, loop->step});
                         pending.push_back({Kind::block, loop->body});
                     } else if (const auto* returned = std::get_if<h::Return>(&node)) {
                         if (returned->value) pending.push_back({Kind::value, *returned->value});

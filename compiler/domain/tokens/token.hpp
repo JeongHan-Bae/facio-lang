@@ -16,10 +16,11 @@ static_assert(SourceSpan{}.begin == 0 && SourceSpan{}.end == 0);
 enum class TokenKind : std::uint8_t {
     int_kw, bool_kw, const_kw, consteval_kw, function_kw,
     input_kw, output_kw, struct_kw, procedure_kw,
-    if_kw, else_kw, while_kw, return_kw, break_kw, continue_kw, unpack_kw,
+    if_kw, else_kw, while_kw, for_kw, return_kw, break_kw, continue_kw, unpack_kw,
     true_kw, false_kw, present_kw, yield_kw, halt_kw, wait_input_kw, trap_kw,
     into_kw, template_kw, requires_kw,
     template_less,
+    type_template_less,
     identifier, decimal,
     // Punctuation tokens are produced by the scanner and consumed by grammar actions.
     // Some per-TU analyzers do not see generated grammar actions.

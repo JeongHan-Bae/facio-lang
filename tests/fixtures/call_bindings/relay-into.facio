@@ -1,0 +1,9 @@
+struct Pair { int x; int y; };
+output int seen;
+Pair g;
+procedure pick(const Pair v, into int dst) { dst = v.x; }
+procedure relay(const Pair q) { pick(q, seen); }
+g.x = 7;
+relay(g);
+present();
+halt();

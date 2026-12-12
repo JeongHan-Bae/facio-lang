@@ -1,0 +1,18 @@
+// Test and verification fixture: host input and control-event contract.
+input int sample;
+output int result;
+
+if (sample == 0) {
+    trap();
+}
+
+result = sample;
+yield();
+result += sample;
+present();
+
+result = sample;
+wait_input();
+result += sample;
+present();
+halt();

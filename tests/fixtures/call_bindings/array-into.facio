@@ -1,0 +1,11 @@
+struct Pair { int x; int y; };
+output int result;
+procedure take(const Pair v, into int dst) { dst = v.x; }
+procedure run() {
+    Pair a[2];
+    a[0].x = 7;
+    take(a[0], result);
+}
+run();
+present();
+halt();

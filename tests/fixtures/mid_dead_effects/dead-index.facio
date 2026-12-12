@@ -1,0 +1,10 @@
+input int sample;
+output int seen;
+int a[1];
+{
+    int x;
+    x = a[sample] % 1;
+    seen = sample;
+}
+present();
+halt();

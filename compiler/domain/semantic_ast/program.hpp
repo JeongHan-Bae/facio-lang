@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../ast/program.hpp"
+#include "../scope/scope.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -48,6 +49,8 @@ struct Symbol {
     std::optional<ConstantValue> evaluated;
     bool compile_time_only = false;
     bool materialized_binding = false;
+    bool declared_readonly = false;
+    bool effective_readonly = false;
 };
 struct Expression {
     TypeId type;
@@ -103,6 +106,12 @@ struct Program {
     std::vector<std::optional<Expression>> expressions;
     std::vector<std::optional<Place>> places;
     std::vector<std::optional<Statement>> statements;
+    std::vector<std::optional<SymbolId>> statement_header_symbols;
+    std::vector<scope::Scope> scopes;
+    std::vector<std::optional<scope::ScopeId>> block_scopes;
+    std::vector<std::optional<scope::ScopeId>> statement_scopes;
+    std::vector<std::optional<scope::ScopeId>> statement_header_scopes;
+    std::vector<std::optional<scope::ScopeId>> statement_iteration_scopes;
     std::vector<Procedure> procedures;
     std::vector<ConstevalFunction> consteval_functions;
     std::uint32_t frame_effects = 0;

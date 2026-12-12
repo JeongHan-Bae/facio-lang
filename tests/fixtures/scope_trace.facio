@@ -1,0 +1,40 @@
+// Test and verification fixture: observable trace per round is yield, yield, present.
+// Expected published frames: [4, 8]. Normal halt after the second round.
+consteval function int sum(const int n) {
+    int result;
+    for (int j; j < n; j += 1) {
+        if (int k = j + 1; k > 0) { result += k; }
+    }
+    return result;
+}
+
+const int rounds = sum(1) + 1;
+output int score;
+
+{
+    int round_index;
+    while (round_index < rounds) {
+        int subtotal;
+        for (int i; i < 6; i += 1) {
+            int term;
+            if (int v = i + 1; v == 2) {
+                continue;
+            } else if (i == 3) {
+                break;
+            } else {
+                {
+                    {
+                        int saved = v;
+                        yield();
+                        term += saved;
+                    }
+                }
+                subtotal += term;
+            }
+        }
+        score += subtotal;
+        present();
+        round_index += 1;
+    }
+}
+halt();

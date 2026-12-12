@@ -21,7 +21,7 @@ inline o::Program op_sum() {
         {o::CheckDisjoint{{{0}}}, o::Effect{.may_trap = true}, {0}},
         {o::Scalar{{0}, {0}, 40}, {}, {0}},
         {o::Scalar{{1}, {0}, 2}, {}, {0}},
-        {o::Binary{{2}, o::BinaryOp::add, {0}, {1}}, {}, {0}},
+        {o::Binary{{2}, o::BinaryOp::add, {0}, {1}, false}, {}, {0}},
         {o::PrepareValue{{3}, {2}}, {}, {0}},
         {o::Commit{{0}, {3}}, o::Effect{.writes_state = true}, {0}},
         {o::Present{}, o::Effect{.may_suspend = true, .publishes = true}, {0}},

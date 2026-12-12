@@ -26,6 +26,27 @@ NlohmannProgramImageWriter::write(const subleq::ProgramImage& program,
         if (program.diagnostic)
             diagnostic = {{"reason_address", program.diagnostic->reason_address},
                           {"site_address", program.diagnostic->site_address}};
+        nlohmann::json source_calls = nullptr;
+        if (program.source_calls) {
+            nlohmann::json procedures = nlohmann::json::array();
+            for (const auto& procedure : program.source_calls->procedures)
+                procedures.push_back({
+                    {"entry_point", procedure.entry_point},
+                    {"return_address_cell", procedure.return_address_cell},
+                    {"source_id", procedure.source_id
+                        ? nlohmann::json(*procedure.source_id) : nlohmann::json(nullptr)},
+                    {"source_name", procedure.source_name},
+                });
+            nlohmann::json calls = nlohmann::json::array();
+            for (const auto& call : program.source_calls->calls)
+                calls.push_back({
+                    {"continuation_point", call.continuation_point},
+                    {"caller_owner", call.caller_owner},
+                    {"callee_owner", call.callee_owner},
+                    {"source_site_id", call.source_site_id},
+                });
+            source_calls = {{"procedures", procedures}, {"calls", calls}};
+        }
         const nlohmann::json document = {
             {"format", "subleq-program"},
             {"version", program.format},
@@ -37,6 +58,7 @@ NlohmannProgramImageWriter::write(const subleq::ProgramImage& program,
             {"exports", exports},
             {"source_sites", source_sites},
             {"diagnostic", diagnostic},
+            {"source_calls", source_calls},
         };
         const auto encoded = document.dump(2) + '\n';
         try {

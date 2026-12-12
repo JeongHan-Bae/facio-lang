@@ -18,12 +18,13 @@
 
 %token <facio::compiler::domain::Token> IDENT DECIMAL
 %token KW_INT KW_BOOL KW_CONST KW_CONSTEVAL KW_FUNCTION KW_INPUT KW_OUTPUT KW_STRUCT KW_PROCEDURE
-%token KW_IF KW_ELSE KW_WHILE KW_RETURN KW_BREAK KW_CONTINUE KW_UNPACK
+%token KW_IF KW_ELSE KW_WHILE KW_FOR KW_RETURN KW_BREAK KW_CONTINUE KW_UNPACK
 %token KW_TRUE KW_FALSE KW_PRESENT KW_YIELD KW_HALT KW_WAIT_INPUT KW_TRAP KW_INTO KW_TEMPLATE KW_REQUIRES
 %token LPAREN RPAREN LBRACE RBRACE LBRACKET RBRACKET COMMA SEMICOLON COLON DOT
 %token ASSIGN PLUS_ASSIGN MINUS_ASSIGN PLUS MINUS STAR SLASH PERCENT NOT
 %token LESS LESS_EQUAL GREATER GREATER_EQUAL EQUAL NOT_EQUAL AND OR INVALID
 %token TEMPLATE_LESS
+%token TYPE_TEMPLATE_LESS
 
 %type <facio::compiler::adapters::TopItems> top_items
 %type <facio::compiler::adapters::TopItem> top_item
@@ -31,7 +32,7 @@
 %type <facio::compiler::domain::ast::StructDef> struct_def
 %type <facio::compiler::adapters::Fields> field_decls
 %type <facio::compiler::domain::ast::FieldDecl> field_decl
-%type <facio::compiler::domain::ast::VariableDecl> variable_decl host_decl
+%type <facio::compiler::domain::ast::VariableDecl> variable_decl host_decl if_init for_decl
 %type <facio::compiler::domain::ast::ConstantDecl> constant_decl
 %type <facio::compiler::domain::ast::ConstevalFunction> consteval_function
 %type <facio::compiler::domain::ast::TemplateDecl> template_decl
@@ -47,12 +48,12 @@
 %type <std::optional<facio::compiler::domain::ast::ExprId>> requires_opt
 %type <facio::compiler::adapters::TemplateArguments> template_arguments
 %type <bool> template_open
-%type <facio::compiler::domain::ast::Parameter> consteval_parameter
+%type <facio::compiler::domain::ast::Parameter> consteval_parameter template_formal
 %type <facio::compiler::domain::ast::BlockId> block
 %type <facio::compiler::adapters::BlockItems> block_items
 %type <facio::compiler::adapters::BlockItem> block_item
 %type <facio::compiler::domain::ast::LocalDecl> local_decl
-%type <facio::compiler::domain::ast::StmtId> statement if_stmt while_stmt
+%type <facio::compiler::domain::ast::StmtId> statement if_stmt while_stmt for_stmt
 %type <facio::compiler::adapters::ElseBranch> else_opt
 %type <facio::compiler::domain::ast::Assignment> assignment
 %type <facio::compiler::domain::ast::AssignOp> assign_op
@@ -108,7 +109,7 @@ constant_decl: KW_CONST type IDENT array_opt ASSIGN expression SEMICOLON {
 type: KW_INT { $$ = {"int", @1}; }
     | KW_BOOL { $$ = {"bool", @1}; }
     | IDENT { $$ = {std::string($1.lexeme), @1}; }
-    | IDENT template_open template_arguments GREATER {
+    | IDENT TYPE_TEMPLATE_LESS template_arguments GREATER {
         $$ = {std::string($1.lexeme), @$, std::move($3)};
     } ;
 template_open: LESS { $$ = true; } | TEMPLATE_LESS { $$ = true; } ;
@@ -133,10 +134,13 @@ template_decl: KW_TEMPLATE LESS template_formals GREATER requires_opt templatabl
 templatable_decl: struct_def { $$ = std::move($1); }
     | procedure_def { $$ = std::move($1); }
     | consteval_function { $$ = std::move($1); } ;
-template_formals: consteval_parameter { $$ = {$1}; }
-    | template_formals COMMA consteval_parameter {
+template_formals: template_formal { $$ = {$1}; }
+    | template_formals COMMA template_formal {
         $1.push_back(std::move($3)); $$ = std::move($1);
     } ;
+template_formal: type IDENT array_opt {
+    $$ = {std::move($1), std::string($2.lexeme), @$, $3};
+} ;
 requires_opt: %empty { $$ = std::nullopt; }
     | KW_REQUIRES expression { $$ = $2; } ;
 consteval_parameters_opt: %empty { $$ = {}; }
@@ -147,12 +151,19 @@ consteval_parameters: consteval_parameter { $$ = {$1}; }
     } ;
 consteval_parameter: type IDENT array_opt {
     $$ = {std::move($1), std::string($2.lexeme), @$, $3};
+} | KW_CONST type IDENT array_opt {
+    $$ = {std::move($2), std::string($3.lexeme), @$, $4,
+          facio::compiler::domain::ast::ParameterMode::value, true, @1};
 } ;
 parameters_opt: %empty { $$ = {}; } | parameters { $$ = std::move($1); } ;
 parameters: parameter { $$ = {$1}; }
     | parameters COMMA parameter { $1.push_back(std::move($3)); $$ = std::move($1); } ;
 parameter: type IDENT array_opt {
         $$ = {std::move($1), std::string($2.lexeme), @$, $3};
+    }
+    | KW_CONST type IDENT array_opt {
+        $$ = {std::move($2), std::string($3.lexeme), @$, $4,
+              facio::compiler::domain::ast::ParameterMode::value, true, @1};
     }
     | KW_INTO type IDENT array_opt {
         $$ = {std::move($2), std::string($3.lexeme), @$, $4,
@@ -176,6 +187,7 @@ statement: assignment SEMICOLON { $$ = context.add_stmt(std::move($1), @$); }
     | intrinsic_call SEMICOLON { $$ = context.add_stmt($1, @$); }
     | if_stmt { $$ = $1; }
     | while_stmt { $$ = $1; }
+    | for_stmt { $$ = $1; }
     | KW_RETURN SEMICOLON { $$ = context.add_stmt(facio::compiler::domain::ast::Return{}, @$); }
     | KW_RETURN expression SEMICOLON {
         $$ = context.add_stmt(facio::compiler::domain::ast::Return{$2}, @$);
@@ -226,8 +238,18 @@ intrinsic_call: KW_PRESENT LPAREN RPAREN { $$ = {facio::compiler::domain::ast::I
     | KW_HALT LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::halt, @$}; }
     | KW_WAIT_INPUT LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::wait_input, @$}; }
     | KW_TRAP LPAREN RPAREN { $$ = {facio::compiler::domain::ast::IntrinsicKind::trap, @$}; } ;
+if_init: type IDENT array_opt ASSIGN expression {
+    $$ = {facio::compiler::domain::ast::Storage::ordinary, std::move($1),
+          std::string($2.lexeme), $3, $5, @$};
+} ;
+for_decl: type IDENT decl_tail {
+    $$ = {facio::compiler::domain::ast::Storage::ordinary, std::move($1),
+          std::string($2.lexeme), $3.extent, $3.initializer, @$};
+} ;
 if_stmt: KW_IF LPAREN expression RPAREN block else_opt {
     $$ = context.add_stmt(facio::compiler::domain::ast::If{$3, $5, $6}, @$);
+} | KW_IF LPAREN if_init SEMICOLON expression RPAREN block else_opt {
+    $$ = context.add_stmt(facio::compiler::domain::ast::If{$5, $7, $8, std::move($3)}, @$);
 } ;
 else_opt: %empty { $$ = std::nullopt; }
     | KW_ELSE block {
@@ -236,6 +258,10 @@ else_opt: %empty { $$ = std::nullopt; }
     | KW_ELSE if_stmt { $$ = $2; } ;
 while_stmt: KW_WHILE LPAREN expression RPAREN block {
     $$ = context.add_stmt(facio::compiler::domain::ast::While{$3, $5}, @$);
+} ;
+for_stmt: KW_FOR LPAREN for_decl SEMICOLON expression SEMICOLON assignment RPAREN block {
+    auto step = context.add_stmt(std::move($7), @7);
+    $$ = context.add_stmt(facio::compiler::domain::ast::For{std::move($3), $5, step, $9}, @$);
 } ;
 
 expression: logical_or { $$ = $1; } ;
@@ -344,6 +370,7 @@ Parser::symbol_type yylex(facio::compiler::adapters::ParseContext& context) {
     TOKEN_CASE(if_kw, KW_IF);
     TOKEN_CASE(else_kw, KW_ELSE);
     TOKEN_CASE(while_kw, KW_WHILE);
+    TOKEN_CASE(for_kw, KW_FOR);
     TOKEN_CASE(return_kw, KW_RETURN);
     TOKEN_CASE(break_kw, KW_BREAK);
     TOKEN_CASE(continue_kw, KW_CONTINUE);
@@ -359,6 +386,7 @@ Parser::symbol_type yylex(facio::compiler::adapters::ParseContext& context) {
     TOKEN_CASE(template_kw, KW_TEMPLATE);
     TOKEN_CASE(requires_kw, KW_REQUIRES);
     TOKEN_CASE(template_less, TEMPLATE_LESS);
+    TOKEN_CASE(type_template_less, TYPE_TEMPLATE_LESS);
     TOKEN_CASE(left_paren, LPAREN);
     TOKEN_CASE(right_paren, RPAREN);
     TOKEN_CASE(left_brace, LBRACE);

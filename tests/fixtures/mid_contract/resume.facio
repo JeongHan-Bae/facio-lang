@@ -1,0 +1,13 @@
+input int sample;
+output int seen;
+
+procedure resume_case(const int v) {
+    yield();
+    seen = 10 * v + sample;
+    present();
+    seen = 10 * v + sample;
+    present();
+}
+
+resume_case(sample);
+halt();

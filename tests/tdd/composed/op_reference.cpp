@@ -41,32 +41,32 @@ std::optional<Pair> load(std::string_view text) {
     return Pair{std::move(*independent), std::move(*machine)};
 }
 
-void l1_projection() {
+void projection_fault() {
     auto pair = load("struct Pair { int x; int y; }; output int result; int divisor; "
         "result = Pair { x: 3, y: 1 / divisor }.x;");
-    tt::expect(bool(pair), "L1 loads into both independent paths");
+    tt::expect(bool(pair), "projection loads into both independent paths");
     if (!pair) return;
     auto source = pair->source.run(10000);
     auto op = pair->operations.run(10000);
     tt::expect(!source && source.error() == ref::Error::divide_by_zero &&
                !op && op.error() == backend::OpExecutionError::division_by_zero &&
                pair->source.storage()[0].scalar == 0 && pair->operations.storage()[0].scalar == 0,
-               "L1 both preserve unselected field trap and unchanged target");
+               "projection both preserve unselected field trap and unchanged target");
 }
 
-void l2_short_circuit() {
+void short_circuit_fault() {
     auto pair = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    tt::expect(bool(pair), "L2 loads");
+    tt::expect(bool(pair), "short-circuit loads");
     if (!pair) return;
     auto red_source = pair->source.run(10000);
     auto red_op = pair->operations.run(10000);
     tt::expect(!red_source && red_source.error() == ref::Error::divide_by_zero &&
                !red_op && red_op.error() == backend::OpExecutionError::division_by_zero,
-               "L2 left-side risk remains");
+               "short-circuit left-side risk remains");
     auto safe = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    if (!safe) { tt::expect(false, "L2 safe source loads"); return; }
+    if (!safe) { tt::expect(false, "short-circuit safe source loads"); return; }
     tt::expect(bool(safe->source.submit_inputs({{0, ref::Value{0, 1}}})) &&
                bool(safe->operations.submit_inputs({{0, backend::OpValue{{0}, 1}}})),
                "same safe divisor submitted");
@@ -75,25 +75,28 @@ void l2_short_circuit() {
     tt::expect(green_source && *green_source == ref::State::presented &&
                green_op && *green_op == backend::OpExecutionState::presented &&
                safe->source.storage()[1].scalar == 0 && safe->operations.storage()[1].scalar == 0,
-               "L2 false left skips right trap in both paths");
+               "short-circuit false left skips right trap in both paths");
 }
 
-void l3_l4_errors() {
+void overlap_precedes_rhs_fault() {
     auto overlap = load("struct Inputs { int i; int j; int divisor; }; "
         "input Inputs inputs; output int data[2]; "
         "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
-    tt::expect(bool(overlap), "L3 loads");
+    tt::expect(bool(overlap), "overlap loads");
     if (overlap) {
         auto source = overlap->source.run(10000);
         auto op = overlap->operations.run(10000);
         tt::expect(!source && source.error() == ref::Error::overlap &&
                    !op && op.error() == backend::OpExecutionError::target_overlap &&
                    overlap->operations.storage()[1].elements[0].scalar == 0,
-                   "L3 overlap wins over right division");
+                   "overlap overlap wins over right division");
     }
+}
+
+void failed_assignment_is_atomic() {
     auto atomic = load("struct Result { int x; int y; }; output Result result; int divisor; "
         "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
-    tt::expect(bool(atomic), "L4 loads");
+    tt::expect(bool(atomic), "assignment atomicity loads");
     if (!atomic) return;
     auto source = atomic->source.run(10000);
     auto op = atomic->operations.run(10000);
@@ -103,30 +106,30 @@ void l3_l4_errors() {
                atomic->operations.storage()[0].fields[0].second.scalar == 1 &&
                atomic->source.storage()[0].fields[1].second.scalar == 0 &&
                atomic->operations.storage()[0].fields[1].second.scalar == 0,
-               "L4 previous statement stays; current assignment has no partial commit");
+               "assignment atomicity previous statement stays; current assignment has no partial commit");
 }
 
-void l5_snapshots() {
+void value_snapshots() {
     auto pair = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");
-    tt::expect(bool(pair), "L5 loads");
+    tt::expect(bool(pair), "snapshot loads");
     if (!pair) return;
     auto source = pair->source.run(10000);
     auto op = pair->operations.run(10000);
     tt::expect(source && *source == ref::State::presented &&
                op && *op == backend::OpExecutionState::presented,
-               "L5 both publish");
+               "snapshot both publish");
     const auto& x = pair->source.last_snapshot().outputs[0].second.elements;
     const auto& y = pair->operations.last_snapshot().outputs[0].second.elements;
     tt::expect(x.size() == 3 && y.size() == 3 &&
                x[0].scalar == 2 && x[1].scalar == 2 && x[2].scalar == 2 &&
                y[0].scalar == 2 && y[1].scalar == 2 && y[2].scalar == 2,
-               "L5 repeat uses one old element value on both paths");
+               "snapshot repeat uses one old element value on both paths");
 }
 
-void l6_l7_control_and_bounds() {
+void procedure_instance_lifetime() {
     auto procedure = load("output int x; procedure f() { int local = 0; local += 1; "
         "present(); local += 1; x = local; } f(); f(); halt();");
-    tt::expect(bool(procedure), "L6 loads");
+    tt::expect(bool(procedure), "procedure lifecycle loads");
     if (procedure) {
         auto s1 = procedure->source.run(10000);
         auto o1 = procedure->operations.run(10000);
@@ -136,10 +139,13 @@ void l6_l7_control_and_bounds() {
                    s2 && *s2 == ref::State::presented && o2 && *o2 == backend::OpExecutionState::presented &&
                    procedure->source.last_snapshot().outputs[0].second.scalar == 2 &&
                    procedure->operations.last_snapshot().outputs[0].second.scalar == 2,
-                   "L6 local is preserved across resume and reset on reentry");
+                   "procedure lifecycle local is preserved across resume and reset on reentry");
     }
+}
+
+void dynamic_index_bounds() {
     auto bounds = load("input int i; output int data[2]; data[i] = 1;");
-    tt::expect(bool(bounds), "L7 loads");
+    tt::expect(bool(bounds), "dynamic index loads");
     if (!bounds) return;
     tt::expect(bool(bounds->source.submit_inputs({{0, ref::Value{0, 2}}})) &&
                bool(bounds->operations.submit_inputs({{0, backend::OpValue{{0}, 2}}})),
@@ -148,7 +154,7 @@ void l6_l7_control_and_bounds() {
     auto op = bounds->operations.run(10000);
     tt::expect(!source && source.error() == ref::Error::bounds &&
                !op && op.error() == backend::OpExecutionError::array_bounds,
-               "L7 both trap on array-specific bounds");
+               "dynamic index both trap on array-specific bounds");
 }
 
 void host_event_versions() {
@@ -190,24 +196,30 @@ void host_event_versions() {
 }
 }
 
-template<> struct jh::test::tiny_test::test<"OpIR L1 source comparison">
-    : jh::test::tiny_test::test_definition<"OpIR L1 source comparison", &tests::l1_projection> {};
-template<> struct jh::test::tiny_test::test<"OpIR L2 source comparison">
-    : jh::test::tiny_test::test_definition<"OpIR L2 source comparison", &tests::l2_short_circuit> {};
-template<> struct jh::test::tiny_test::test<"OpIR L3 L4 source comparison">
-    : jh::test::tiny_test::test_definition<"OpIR L3 L4 source comparison", &tests::l3_l4_errors> {};
-template<> struct jh::test::tiny_test::test<"OpIR L5 source comparison">
-    : jh::test::tiny_test::test_definition<"OpIR L5 source comparison", &tests::l5_snapshots> {};
-template<> struct jh::test::tiny_test::test<"OpIR L6 L7 source comparison">
-    : jh::test::tiny_test::test_definition<"OpIR L6 L7 source comparison", &tests::l6_l7_control_and_bounds> {};
+template<> struct jh::test::tiny_test::test<"OpIR projection fault comparison">
+    : jh::test::tiny_test::test_definition<"OpIR projection fault comparison", &tests::projection_fault> {};
+template<> struct jh::test::tiny_test::test<"OpIR short-circuit comparison">
+    : jh::test::tiny_test::test_definition<"OpIR short-circuit comparison", &tests::short_circuit_fault> {};
+template<> struct jh::test::tiny_test::test<"OpIR overlap precedes RHS fault">
+    : jh::test::tiny_test::test_definition<"OpIR overlap precedes RHS fault", &tests::overlap_precedes_rhs_fault> {};
+template<> struct jh::test::tiny_test::test<"OpIR failed assignment is atomic">
+    : jh::test::tiny_test::test_definition<"OpIR failed assignment is atomic", &tests::failed_assignment_is_atomic> {};
+template<> struct jh::test::tiny_test::test<"OpIR value snapshot comparison">
+    : jh::test::tiny_test::test_definition<"OpIR value snapshot comparison", &tests::value_snapshots> {};
+template<> struct jh::test::tiny_test::test<"OpIR procedure instance lifetime">
+    : jh::test::tiny_test::test_definition<"OpIR procedure instance lifetime", &tests::procedure_instance_lifetime> {};
+template<> struct jh::test::tiny_test::test<"OpIR dynamic index bounds">
+    : jh::test::tiny_test::test_definition<"OpIR dynamic index bounds", &tests::dynamic_index_bounds> {};
 template<> struct jh::test::tiny_test::test<"OpIR host event versions">
     : jh::test::tiny_test::test_definition<"OpIR host event versions", &tests::host_event_versions> {};
 template<> struct jh::test::tiny_test::session<"OpIR source comparison"> :
     jh::test::tiny_test::session_definition<"OpIR source comparison",
-        jh::test::tiny_test::test<"OpIR L1 source comparison">,
-        jh::test::tiny_test::test<"OpIR L2 source comparison">,
-        jh::test::tiny_test::test<"OpIR L3 L4 source comparison">,
-        jh::test::tiny_test::test<"OpIR L5 source comparison">,
-        jh::test::tiny_test::test<"OpIR L6 L7 source comparison">,
+        jh::test::tiny_test::test<"OpIR projection fault comparison">,
+        jh::test::tiny_test::test<"OpIR short-circuit comparison">,
+        jh::test::tiny_test::test<"OpIR overlap precedes RHS fault">,
+        jh::test::tiny_test::test<"OpIR failed assignment is atomic">,
+        jh::test::tiny_test::test<"OpIR value snapshot comparison">,
+        jh::test::tiny_test::test<"OpIR procedure instance lifetime">,
+        jh::test::tiny_test::test<"OpIR dynamic index bounds">,
         jh::test::tiny_test::test<"OpIR host event versions">> {};
 namespace tests { [[maybe_unused]] const tt::session<"OpIR source comparison"> registered{}; }

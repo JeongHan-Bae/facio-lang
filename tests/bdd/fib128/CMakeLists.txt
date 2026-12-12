@@ -25,6 +25,7 @@ add_executable(fib128-native-bdd native_main.cpp)
 add_dependencies(fib128-native-bdd fib128_bdd_artifacts)
 target_compile_definitions(fib128-native-bdd PRIVATE
     FIB_BDD_FEATURE="${CMAKE_CURRENT_SOURCE_DIR}/fibonacci128.feature"
+    FIB_BDD_ADD_FEATURE="${CMAKE_CURRENT_SOURCE_DIR}/addition128.feature"
     FIB_BDD_FIB_IMAGE="${fib_image}"
     FIB_BDD_FIB_HASH="${fib_hash}"
     FIB_BDD_FIB_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fib128.facio"

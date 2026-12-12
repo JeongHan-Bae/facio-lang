@@ -1,9 +1,9 @@
 # FacIO example benchmark ledger
 
-The measurements below compare the same requests on one macOS machine with Clang 20.1.8, Native `Release`
+The archived measurements below compare the same requests on one macOS machine with Clang 20.1.8, Native `Release`
 (`-O3`, `-march=native`, `-ftree-vectorize`, `-funroll-loops`, `-fno-omit-frame-pointer`) and a 500,000-instruction host
 budget. The comparison uses pre-optimization and optimized FacIO sources compiled on that machine; the image SHA-256
-values below identify the exact products. The
+values below identify the exact products. Later compiler changes produce different images. The
 [Native snapshot executable](../../tests/bdd/matrix/native_snapshot.cpp) records whole-request Guest cycles through
 HALT. Each request includes input handling, arithmetic, final output, one publication and halt. The
 [cross-runtime Node test](../../tests/wasm-node/cross-runtime.test.mjs) compares Release WASM with Native without a
@@ -14,6 +14,15 @@ browser. Older ledger numbers came from different images and are not used as thi
 | U128 | 65,123 / 737,461 | 15,500 / 201,572 |
 | Matrix2 | 76,108 / 854,701 | 26,485 / 318,825 |
 | FibPower | 95,097 / 1,081,960 | 46,729 / 562,044 |
+
+A separate Native build of commit `6bd73bc` produced these image lengths. These are image observations; the execution
+cycles and timings in the archived comparison above and below were not remeasured for them.
+
+| Image | Cells | SHA-256 |
+| --- | ---: | --- |
+| U128 | 13,960 | `9dee3f560dbff902308e85b4203dd3fbdf121fbef4578d39dc97b6033a7cfe36` |
+| Matrix2 | 16,357 | `933fde2fe7004e701963b5b4e600c8c5425fb72cf2b64f0a9c839b226e101502` |
+| FibPower | 38,095 | `c2cca14c4f2f6ce546b6eb0ad5856bbc1f2a60a20be613a36864e4d755628900` |
 
 SHA-256 identifies the exact compiler-produced JSON files used in the measurements:
 
@@ -30,7 +39,7 @@ SHA-256 identifies the exact compiler-produced JSON files used in the measuremen
 | FibPower square, (Q⁵)² | 27,923,975 | 72,928 |
 | FibPower power, n=187, default seed | 76,445,632 | 1,022,331 |
 
-The four published results and `frame_ready → halted` event sequence matched across the two images. The current
+The four published results and `frame_ready → halted` event sequence matched across the two images. The measured optimized
 image does fewer Guest cycles, but the table alone does not isolate Fast Doubling from the U128 rewrite, removal of
 unused shift procedures, or the default-seed fast path.
 
@@ -45,7 +54,7 @@ current BDD adapter generates those expectations once and executes the compiled 
 | Earlier right-shift U128, binary power and seed calculation | 76,445,632 | 95,097 | `30afa15f0a1fda83c74ef642bae103153fb1ab1d26a5f22d6c61839d291349ea` |
 | Horner U128 and retired shift helpers; binary power and old seed calculation | 1,745,418 | 45,474 | `9b74269fc8fe861e2cd7ba31948b30745b547d70bbc77f12549e78f3de496194` |
 | Horner U128 and Fast Doubling; old seed calculation | 1,024,922 | 46,468 | `ed37efb72b44d6fb27ac04909515c3236720243653b3a2cdf41272dedfc46c75` |
-| Final Horner U128, Fast Doubling and direct default-seed result | 1,022,331 | 46,729 | `488617ad34b7464e7609c1a75fe9ec8c7f21baa3d831c7205b66fcf1072a90b6` |
+| Horner U128, Fast Doubling and direct default-seed result | 1,022,331 | 46,729 | `488617ad34b7464e7609c1a75fe9ec8c7f21baa3d831c7205b66fcf1072a90b6` |
 
 Under this sequence, the U128 rewrite accounts for 74,700,214 fewer Guest cycles, the power rewrite for 720,496,
 and the default-seed branch for 2,591. These are whole-request differences between the listed images, including any
@@ -70,9 +79,9 @@ calculate a published Fibonacci value, so they are not isolated multiplication o
 The aggregate-copy example's compiler-produced image has 17,437 Cells. Its output is a 256-Cell array; that output
 length is a language contract, while the image length is a build measurement.
 
-Build the current Native images and run the direct Node comparison. To reproduce the historical comparison, supply a
-separate pre-optimization source tree and build it with the same toolchain and Release flags; the measured images can be
-identified by the SHA-256 values above.
+Build the current Native images and run the direct Node comparison. To reproduce the archived measurements, use the
+corresponding source and compiler revisions with the same toolchain and Release flags; the image SHA-256 values above
+identify the measured products.
 
 ```sh
 cmake --preset native-release
@@ -84,6 +93,6 @@ node --test tests/wasm-node/cross-runtime.test.mjs
 ```
 
 With a separate pre-optimization source tree available, `prepare_fibpower_variants.py` accepts its `fib_power.facio`,
-the current `fib_power.facio`, and a temporary output directory. The resulting sources can be compiled with the same
-`facioc` and measured with `facio-fib-power-perf`. `measure_u128.py` accepts the two compiler images and their Native
-VM paths for the fixed four-input comparison.
+the current `fib_power.facio`, and a temporary output directory. Compiling the resulting sources with one current
+`facioc` produces a new same-compiler comparison; it does not recreate the archived image hashes.
+`measure_u128.py` accepts two compiler images and their Native VM paths for the fixed four-input comparison.

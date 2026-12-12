@@ -22,12 +22,13 @@
 FacIO is a statically typed, statically allocated language for state machines embedded alongside a host written in another language or assembly.
 The host provides storage and I/O, advances execution and owns the lifecycle.
 
-`facioc` currently targets SUBLEQ and writes a versioned [Program Image](machine-spec/README.md).
+`facioc` currently supports SUBLEQ and GNU89.
+The SUBLEQ backend writes a versioned [Program Image](machine-spec/README.md); GNU89 writes C source for a host-managed state machine.
 The independent `subleq-vm` runs conforming images on Native and WebAssembly.
 **FacIO Breakout Showcase** is the browser example compiled from [`breakout.facio`](examples/breakout/breakout.facio).
 
 FacIO is under active development; source compatibility is not guaranteed across revisions.
-The [roadmap](ROADMAP.md) records possible future backends, a static analyzer and compiler optimizations.
+The [roadmap](ROADMAP.md) records completed capabilities and plans for an LLVM IR backend, a static analyzer and further compiler optimizations.
 
 ## Build and run
 
@@ -40,11 +41,11 @@ cmake --build --preset compiler-only
 cmake --preset runtime-only
 cmake --build --preset runtime-only
 
-./build-compiler/compiler/facioc --target subleq examples/counter/host_binding.facio -o build-compiler/host-binding.subleq.json
-./build-runtime/runtime/subleq-vm build-compiler/host-binding.subleq.json
+./build-compiler/compiler/facioc --target subleq examples/hello_world/hello_world.facio -o build-compiler/hello_world.subleq.json
+./build-runtime/runtime/subleq-vm build-compiler/hello_world.subleq.json
 ```
 
-With the initial `direction=0`, the VM publishes `OUTPUT answer=[41]` and then halts.
+The VM publishes `reply = 42` and then halts.
 To install the products separately:
 
 ```sh
@@ -79,10 +80,12 @@ Play the [FacIO Breakout Showcase](https://jeonghan-bae.github.io/facio-lang/).
 
 - [Language design and rationale](docs/language-design.md)
 - [FacIO syntax and semantics](docs/language-spec.md)
+- [Language optimization contract](docs/optimization-contract.md)
 - [Compiler architecture](docs/architecture.md)
 - [Development roadmap](ROADMAP.md)
 - [Program Image and VM host ABI](machine-spec/README.md)
 - [Build and test guide](BUILD.md)
+- [Hello World example](examples/hello_world/README.md)
 - [Test ownership and verification](tests/README.md)
 - [Consteval acceptance](tests/consteval-acceptance.md)
 - [Breakout contract and evidence](examples/breakout/contract.md)

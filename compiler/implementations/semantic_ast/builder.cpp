@@ -1,4 +1,6 @@
 #include "builder.hpp"
+#include "loop_rules.hpp"
+#include "scope_graph.hpp"
 #include "../graph/acyclicity.hpp"
 #include "../template_resolution/candidate_resolver.hpp"
 #include "../template_resolution/ast_specializer.hpp"
@@ -129,6 +131,7 @@ public:
         program_.expressions.resize(program_.syntax.expressions.size());
         program_.places.resize(program_.syntax.places.size());
         program_.statements.resize(program_.syntax.statements.size());
+        program_.statement_header_symbols.resize(program_.syntax.statements.size());
         program_.global_symbols.resize(program_.syntax.globals.size());
         program_.block_symbols.resize(program_.syntax.blocks.size());
         program_.types.push_back({s::TypeKind::int32, "int"});
@@ -248,6 +251,7 @@ public:
                                         s::SymbolKind::parameter, unknown(), proc.parameters[j].source);
                 if (!added) return fail<s::Program>(added.error());
                 program_.procedures[i].parameter_symbols.push_back(*added);
+                program_.symbols[*added].declared_readonly = proc.parameters[j].declared_const;
                 if (proc.parameters[j].mode == a::ParameterMode::into) {
                     output_formals_.insert(*added);
                     outputs.emplace_back(*added, proc.parameters[j].source);
@@ -266,6 +270,10 @@ public:
         }
         if (has_dependency_cycle(call_edges_) || has_dependency_cycle(function_edges_))
             return fail<s::Program>(CompileError::recursive_call);
+        auto scopes = ScopeGraph::populate(program_);
+        if (!scopes) return fail<s::Program>(scopes.error());
+        auto loops = LoopRules::check(program_);
+        if (!loops) return fail<s::Program>(loops.error());
         return_summary_.assign(program_.procedures.size(), -1);
         for (std::size_t i = 0; i < program_.syntax.procedures.size(); ++i)
             for (const auto& [symbol, source] : output_parameters_[i]) {
@@ -277,6 +285,7 @@ public:
             auto checked = validate_template_header(template_index);
             if (!checked) return fail<s::Program>(checked.error());
         }
+        infer_value_formal_permissions();
         return std::move(program_);
     }
 
@@ -416,6 +425,40 @@ private:
     std::vector<std::vector<s::ProcedureId>> call_edges_;
     std::vector<std::vector<std::pair<s::SymbolId, domain::SourceSpan>>> output_parameters_;
     std::vector<std::int8_t> return_summary_;
+
+    void infer_value_formal_permissions() {
+        std::vector<bool> written(program_.symbols.size());
+        const auto mark = [&](a::PlaceId id) {
+            if (id.value < program_.places.size() && program_.places[id] &&
+                program_.places[id]->root < written.size())
+                written[program_.places[id]->root] = true;
+        };
+        for (std::size_t id = 0; id < program_.syntax.statements.size(); ++id) {
+            if (id >= program_.statements.size() || !program_.statements[id]) continue;
+            const auto& node = program_.syntax.statements[id].node;
+            if (const auto* assignment = std::get_if<a::Assignment>(&node))
+                mark(assignment->target);
+            else if (const auto* parallel = std::get_if<a::ParallelAssignment>(&node)) {
+                for (const auto target : parallel->targets) mark(target);
+            } else if (const auto* unpack = std::get_if<a::Unpack>(&node)) {
+                for (const auto& binding : unpack->bindings) mark(binding.target);
+            }
+            for (const auto& actual : program_.statements[id]->output_actuals)
+                if (actual) mark(*actual);
+        }
+        for (const auto& procedure : program_.procedures)
+            for (std::size_t index = 0; index < procedure.parameter_symbols.size(); ++index) {
+                if (index >= procedure.parameter_modes.size() ||
+                    procedure.parameter_modes[index] != a::ParameterMode::value) continue;
+                const auto symbol = procedure.parameter_symbols[index];
+                if (symbol < written.size())
+                    program_.symbols[symbol].effective_readonly = !written[symbol];
+            }
+        for (const auto& function : program_.consteval_functions)
+            for (const auto symbol : function.parameter_symbols)
+                if (symbol < written.size())
+                    program_.symbols[symbol].effective_readonly = !written[symbol];
+    }
     std::optional<s::ProcedureId> current_procedure_;
     std::optional<std::uint32_t> current_consteval_;
     std::unordered_set<s::SymbolId> output_formals_;
@@ -589,6 +632,7 @@ private:
             if (!type) return fail<bool>(type.error());
             append_key(key, *type);
             key += parameter.mode == a::ParameterMode::into ? 'O' : 'V';
+            key += parameter.declared_const ? 'C' : '-';
             if (parameter.extent) {
                 auto extent = expression_key(*parameter.extent, formals);
                 if (!extent) return fail<bool>(extent.error());
@@ -1415,6 +1459,7 @@ private:
         program_.expressions.resize(program_.syntax.expressions.size());
         program_.places.resize(program_.syntax.places.size());
         program_.statements.resize(program_.syntax.statements.size());
+        program_.statement_header_symbols.resize(program_.syntax.statements.size());
         program_.block_symbols.resize(program_.syntax.blocks.size());
         s::Procedure definition{specialized->name, {}, specialized->body,
             specialized->source};
@@ -1452,6 +1497,7 @@ private:
                 raw.parameters[parameter].source);
             if (!added) return fail<s::ProcedureId>(added.error());
             program_.procedures[id].parameter_symbols.push_back(*added);
+            program_.symbols[*added].declared_readonly = raw.parameters[parameter].declared_const;
             if (raw.parameters[parameter].mode == a::ParameterMode::into) {
                 output_formals_.insert(*added);
                 outputs.emplace_back(*added, raw.parameters[parameter].source);
@@ -1511,6 +1557,7 @@ private:
         program_.expressions.resize(program_.syntax.expressions.size());
         program_.places.resize(program_.syntax.places.size());
         program_.statements.resize(program_.syntax.statements.size());
+        program_.statement_header_symbols.resize(program_.syntax.statements.size());
         program_.block_symbols.resize(program_.syntax.blocks.size());
         const auto global_index = program_.syntax.globals.size();
         program_.syntax.globals.emplace_back(std::move(*specialized));
@@ -1642,6 +1689,32 @@ private:
             result.saw_write = body.saw_write;
             result.repeated = body.repeated;
             result.missing_return = body.missing_return;
+            return result;
+        }
+        if (const auto* loop = std::get_if<a::For>(&statement.node)) {
+            const auto [take_body, take_exit] = condition_edges(loop->condition);
+            std::uint8_t at_head = incoming;
+            OutputFlow body;
+            OutputFlow step;
+            if (take_body) {
+                for (;;) {
+                    body = output_block(loop->body, symbol, at_head);
+                    const auto reaching_step = static_cast<std::uint8_t>(
+                        body.normal | body.continued);
+                    step = output_statement(loop->step, symbol, reaching_step);
+                    const auto next = static_cast<std::uint8_t>(
+                        at_head | step.normal);
+                    if (next == at_head) break;
+                    at_head = next;
+                }
+            }
+            OutputFlow result;
+            result.normal = static_cast<std::uint8_t>(
+                (take_exit ? at_head : 0) | body.broken | step.broken);
+            result.returned = static_cast<std::uint8_t>(body.returned | step.returned);
+            result.saw_write = body.saw_write || step.saw_write;
+            result.repeated = body.repeated ? body.repeated : step.repeated;
+            result.missing_return = body.missing_return ? body.missing_return : step.missing_return;
             return result;
         }
         if (std::holds_alternative<a::Return>(statement.node)) {
@@ -1827,6 +1900,7 @@ private:
                 unknown(), raw.parameters[parameter].source);
             if (!added) return fail<bool>(added.error());
             program_.consteval_functions[id].parameter_symbols.push_back(*added);
+            program_.symbols[*added].declared_readonly = raw.parameters[parameter].declared_const;
         }
         auto body = analyze_block(signature.body, false);
         if (!body) return fail<bool>(body.error());
@@ -2589,7 +2663,8 @@ private:
         const auto kind = program_.symbols[*root].kind;
         if (current_consteval_ && kind != s::SymbolKind::local && kind != s::SymbolKind::parameter)
             return fail<s::Place>(CompileError::consteval_effect);
-        const bool writable = kind != s::SymbolKind::constant && kind != s::SymbolKind::input;
+        const bool writable = kind != s::SymbolKind::constant && kind != s::SymbolKind::input &&
+                              !program_.symbols[*root].declared_readonly;
         auto place = s::Place{type, *root, writable, may_trap, raw.source};
         program_.places[id] = place;
         return place;
@@ -2621,6 +2696,15 @@ private:
             }
         }
         return dynamic ? Overlap::dynamic : Overlap::yes;
+    }
+
+    [[nodiscard]] CompileFailure readonly_target_failure(
+        s::SymbolId root, domain::SourceSpan origin) const {
+        CompileFailure failure{CompileError::readonly_target, origin, {}};
+        if (root < program_.symbols.size() &&
+            program_.symbols[root].declared_readonly)
+            failure.related_origins.push_back(program_.symbols[root].source);
+        return failure;
     }
 
     Result<a::PlaceId> output_actual_place(a::ExprId id) {
@@ -2665,7 +2749,8 @@ private:
         }
         if (output_formals_.contains(place->root))
             return fail<a::PlaceId>(CompileError::invalid_output_use, origin);
-        if (!place->writable) return fail<a::PlaceId>(CompileError::readonly_target, origin);
+        if (!place->writable)
+            return fail<a::PlaceId>(readonly_target_failure(place->root, origin));
         return place_id;
     }
 
@@ -2698,6 +2783,165 @@ private:
         return value;
     }
 
+    Result<bool> header_is_must_read(a::ExprId root, s::SymbolId target) const {
+        if (root.value >= program_.syntax.expressions.size())
+            return fail<bool>(CompileError::invalid_semantic_ast);
+        constexpr std::uint8_t unread = 1;
+        constexpr std::uint8_t read = 2;
+        struct Paths { std::uint8_t yes = 0; std::uint8_t no = 0; };
+        struct Flow {
+            Paths from_unread;
+            Paths from_read;
+            bool reaches_target = false;
+        };
+        const auto combine = [](Paths left, Paths right) -> Paths {
+            return {static_cast<std::uint8_t>(left.yes | right.yes),
+                    static_cast<std::uint8_t>(left.no | right.no)};
+        };
+        const auto apply = [&](const Flow& flow, std::uint8_t incoming) -> Paths {
+            Paths result{};
+            if (incoming & unread) result = combine(result, flow.from_unread);
+            if (incoming & read) result = combine(result, flow.from_read);
+            return result;
+        };
+        std::vector<Flow> flows(program_.syntax.expressions.size());
+        std::vector<std::uint8_t> state(program_.syntax.expressions.size());
+        using Frame = std::pair<a::ExprId, bool>;
+        std::stack<Frame, std::vector<Frame>> pending;
+        pending.push({root, false});
+        while (!pending.empty()) {
+            const auto [id, expanded] = pending.top();
+            pending.pop();
+            if (id.value >= state.size())
+                return fail<bool>(CompileError::invalid_semantic_ast);
+            if (expanded) {
+                const auto& expression = program_.syntax.expressions[id];
+                const auto& node = expression.node;
+                auto& flow = flows[id.value];
+                if (const auto* literal = std::get_if<a::BoolLiteral>(&node)) {
+                    flow.from_unread = literal->value ? Paths{unread, 0} : Paths{0, unread};
+                    flow.from_read = literal->value ? Paths{read, 0} : Paths{0, read};
+                } else if (const auto* literal = std::get_if<a::IntLiteral>(&node)) {
+                    const bool zero = std::ranges::all_of(literal->digits,
+                        [](char digit) { return digit == '0'; });
+                    flow.from_unread = zero ? Paths{0, unread} : Paths{unread, 0};
+                    flow.from_read = zero ? Paths{0, read} : Paths{read, 0};
+                } else if (std::holds_alternative<a::Name>(node) &&
+                           program_.expressions[id]->binding == target) {
+                    flow.from_unread = {read, read};
+                    flow.from_read = {read, read};
+                    flow.reaches_target = true;
+                } else if (const auto* grouped = std::get_if<a::Grouped>(&node)) {
+                    flow = flows[grouped->inner.value];
+                } else if (const auto* unary = std::get_if<a::Unary>(&node);
+                           unary && unary->op == a::UnaryOp::logical_not) {
+                    const auto child = flows[unary->operand.value];
+                    flow.from_unread = {child.from_unread.no, child.from_unread.yes};
+                    flow.from_read = {child.from_read.no, child.from_read.yes};
+                    flow.reaches_target = child.reaches_target;
+                } else if (const auto* binary = std::get_if<a::Binary>(&node);
+                           binary && (binary->op == a::BinaryOp::logical_and ||
+                                      binary->op == a::BinaryOp::logical_or)) {
+                    const auto left = flows[binary->left.value];
+                    const auto right = flows[binary->right.value];
+                    const auto compose = [&](Paths first) -> Paths {
+                        if (binary->op == a::BinaryOp::logical_and) {
+                            const auto second = apply(right, first.yes);
+                            return {second.yes,
+                                static_cast<std::uint8_t>(first.no | second.no)};
+                        }
+                        const auto second = apply(right, first.no);
+                        return {static_cast<std::uint8_t>(first.yes | second.yes), second.no};
+                    };
+                    flow.from_unread = compose(left.from_unread);
+                    flow.from_read = compose(left.from_read);
+                    const auto right_input = binary->op == a::BinaryOp::logical_and
+                        ? left.from_unread.yes : left.from_unread.no;
+                    flow.reaches_target = left.reaches_target ||
+                        ((right_input & unread) && right.reaches_target);
+                } else {
+                    std::vector<a::ExprId> children;
+                    const auto append = [&](a::ExprId child) { children.push_back(child); };
+                    if (const auto* unary = std::get_if<a::Unary>(&node)) append(unary->operand);
+                    else if (const auto* binary = std::get_if<a::Binary>(&node)) {
+                        append(binary->left);
+                        append(binary->right);
+                    } else if (const auto* call = std::get_if<a::CallExpr>(&node)) {
+                        for (const auto argument : call->arguments) append(argument);
+                    } else if (const auto* field = std::get_if<a::FieldAccess>(&node))
+                        append(field->base);
+                    else if (const auto* index = std::get_if<a::IndexAccess>(&node)) {
+                        append(index->base);
+                        append(index->index);
+                    } else if (const auto* record = std::get_if<a::RecordLiteral>(&node)) {
+                        for (const auto& member : record->fields) append(member.value);
+                    } else if (const auto* list = std::get_if<a::ArrayList>(&node)) {
+                        for (const auto element : list->elements) append(element);
+                    } else if (const auto* repeat = std::get_if<a::ArrayRepeat>(&node)) {
+                        append(repeat->value);
+                        append(repeat->count);
+                    } else if (const auto* braces = std::get_if<a::BraceInitializer>(&node)) {
+                        for (const auto element : braces->elements) append(element);
+                        for (const auto& member : braces->fields) append(member.value);
+                    }
+                    const auto strict = [&](std::uint8_t incoming,
+                                            bool* reaches_target) -> Paths {
+                        auto remaining = incoming;
+                        for (const auto child : children) {
+                            if (reaches_target && (remaining & unread) &&
+                                flows[child.value].reaches_target)
+                                *reaches_target = true;
+                            const auto evaluated = apply(flows[child.value], remaining);
+                            remaining = static_cast<std::uint8_t>(evaluated.yes | evaluated.no);
+                        }
+                        return {remaining, remaining};
+                    };
+                    flow.from_unread = strict(unread, &flow.reaches_target);
+                    flow.from_read = strict(read, nullptr);
+                }
+                if (program_.expressions[id]->constant.state == s::ConstState::would_trap) {
+                    flow.from_unread = {};
+                    flow.from_read = {};
+                }
+                state[id.value] = 2;
+                continue;
+            }
+            if (state[id.value] == 2) continue;
+            if (state[id.value] == 1)
+                return fail<bool>(CompileError::invalid_semantic_ast);
+            state[id.value] = 1;
+            pending.push({id, true});
+            const auto& node = program_.syntax.expressions[id].node;
+            const auto push = [&](a::ExprId child) { pending.push({child, false}); };
+            if (const auto* grouped = std::get_if<a::Grouped>(&node)) push(grouped->inner);
+            else if (const auto* unary = std::get_if<a::Unary>(&node)) push(unary->operand);
+            else if (const auto* binary = std::get_if<a::Binary>(&node)) {
+                push(binary->right);
+                push(binary->left);
+            } else if (const auto* call = std::get_if<a::CallExpr>(&node)) {
+                for (const auto argument : std::views::reverse(call->arguments)) push(argument);
+            } else if (const auto* field = std::get_if<a::FieldAccess>(&node)) push(field->base);
+            else if (const auto* index = std::get_if<a::IndexAccess>(&node)) {
+                push(index->index);
+                push(index->base);
+            } else if (const auto* record = std::get_if<a::RecordLiteral>(&node)) {
+                for (const auto& member : std::views::reverse(record->fields)) push(member.value);
+            } else if (const auto* list = std::get_if<a::ArrayList>(&node)) {
+                for (const auto element : std::views::reverse(list->elements)) push(element);
+            } else if (const auto* repeat = std::get_if<a::ArrayRepeat>(&node)) {
+                push(repeat->count);
+                push(repeat->value);
+            } else if (const auto* braces = std::get_if<a::BraceInitializer>(&node)) {
+                for (const auto& member : std::views::reverse(braces->fields)) push(member.value);
+                for (const auto element : std::views::reverse(braces->elements)) push(element);
+            }
+        }
+        const auto exits = flows[root.value].from_unread;
+        const bool bypass = ((exits.yes | exits.no) & unread) != 0;
+        const bool reaches_read = flows[root.value].reaches_target;
+        return !bypass && reaches_read;
+    }
+
     Result<s::Statement> analyze_statement(a::StmtId id) {
         if (id.value >= program_.syntax.statements.size())
             return fail<s::Statement>(CompileError::invalid_semantic_ast);
@@ -2710,7 +2954,8 @@ private:
             if (output_formals_.contains(place->root) && assignment->op != a::AssignOp::replace)
                 return fail<s::Statement>(CompileError::invalid_output_use,
                                           program_.syntax.places[assignment->target].source);
-            if (!place->writable) return fail<s::Statement>(CompileError::readonly_target);
+            if (!place->writable) return fail<s::Statement>(readonly_target_failure(
+                place->root, program_.syntax.places[assignment->target].source));
             auto rhs = analyze_expr(assignment->value);
             if (!rhs) return fail<s::Statement>(rhs.error());
             if (rhs->type != place->type ||
@@ -2726,7 +2971,8 @@ private:
                 if (output_formals_.contains(place->root))
                     return fail<s::Statement>(CompileError::invalid_output_use,
                                               program_.syntax.places[target].source);
-                if (!place->writable) return fail<s::Statement>(CompileError::readonly_target);
+                if (!place->writable) return fail<s::Statement>(readonly_target_failure(
+                    place->root, program_.syntax.places[target].source));
                 value.may_trap |= place->may_trap;
             }
             for (std::size_t i = 0; i < parallel->targets.size(); ++i)
@@ -2760,7 +3006,8 @@ private:
                 if (output_formals_.contains(place->root))
                     return fail<s::Statement>(CompileError::invalid_output_use,
                                               program_.syntax.places[binding.target].source);
-                if (!place->writable) return fail<s::Statement>(CompileError::readonly_target);
+                if (!place->writable) return fail<s::Statement>(readonly_target_failure(
+                    place->root, program_.syntax.places[binding.target].source));
                 if (place->type != field->type) return fail<s::Statement>(CompileError::type_mismatch);
                 value.may_trap |= place->may_trap;
             }
@@ -2858,10 +3105,31 @@ private:
             if (intrinsic->kind == a::IntrinsicKind::present) ++program_.frame_effects;
             if (intrinsic->kind == a::IntrinsicKind::yield) ++program_.yield_effects;
         } else if (const auto* branch = std::get_if<a::If>(&raw.node)) {
+            std::optional<ScopeFrame> header_scope;
+            if (branch->header) {
+                header_scope.emplace(scopes_);
+                auto declared = declare_variable(*branch->header, false);
+                if (!declared) return fail<s::Statement>(declared.error());
+                auto symbol = lookup(branch->header->name);
+                if (!symbol) return fail<s::Statement>(symbol.error());
+                program_.statement_header_symbols[id] = *symbol;
+                if (branch->header->initializer)
+                    value.may_trap |= program_.expressions[*branch->header->initializer]->may_trap;
+            }
             auto condition = analyze_expr(branch->condition);
             if (!condition) return fail<s::Statement>(condition.error());
             if (condition->type != 0 && condition->type != 1) return fail<s::Statement>(CompileError::type_mismatch);
-            value.may_trap = condition->may_trap;
+            if (branch->header) {
+                auto must_read = header_is_must_read(branch->condition,
+                    *program_.statement_header_symbols[id]);
+                if (!must_read) return fail<s::Statement>(must_read.error());
+                if (!*must_read)
+                    return fail<s::Statement>(CompileFailure{
+                        CompileError::header_target_not_must_read,
+                        program_.syntax.expressions[branch->condition].source,
+                        {}, {branch->header->source}});
+            }
+            value.may_trap |= condition->may_trap;
             auto body = analyze_block(branch->then_block, true);
             if (!body) return fail<s::Statement>(body.error());
             if (branch->else_branch) {
@@ -2877,6 +3145,41 @@ private:
             auto body = analyze_block(loop->body, true);
             --loop_depth_;
             if (!body) return fail<s::Statement>(body.error());
+        } else if (const auto* loop = std::get_if<a::For>(&raw.node)) {
+            ScopeFrame header_scope{scopes_};
+            auto declared = declare_variable(loop->header, false);
+            if (!declared) return fail<s::Statement>(declared.error());
+            auto symbol = lookup(loop->header.name);
+            if (!symbol) return fail<s::Statement>(symbol.error());
+            program_.statement_header_symbols[id] = *symbol;
+            if (loop->header.initializer)
+                value.may_trap |= program_.expressions[*loop->header.initializer]->may_trap;
+            auto condition = analyze_expr(loop->condition);
+            if (!condition) return fail<s::Statement>(condition.error());
+            if (condition->type != 0 && condition->type != 1)
+                return fail<s::Statement>(CompileError::type_mismatch);
+            auto must_read = header_is_must_read(loop->condition, *symbol);
+            if (!must_read) return fail<s::Statement>(must_read.error());
+            if (!*must_read)
+                return fail<s::Statement>(CompileFailure{
+                    CompileError::header_target_not_must_read,
+                    program_.syntax.expressions[loop->condition].source,
+                    {}, {loop->header.source}});
+            value.may_trap |= condition->may_trap;
+            ++loop_depth_;
+            auto body = analyze_block(loop->body, true);
+            if (!body) { --loop_depth_; return fail<s::Statement>(body.error()); }
+            auto step = analyze_statement(loop->step);
+            --loop_depth_;
+            if (!step) return fail<s::Statement>(step.error());
+            const auto* assignment = std::get_if<a::Assignment>(
+                &program_.syntax.statements[loop->step].node);
+            if (!assignment || !program_.places[assignment->target] ||
+                program_.places[assignment->target]->root != *symbol)
+                return fail<s::Statement>(CompileError::for_step_not_writing_target,
+                    assignment ? program_.syntax.places[assignment->target].source :
+                    program_.syntax.statements[loop->step].source);
+            value.may_trap |= step->may_trap;
         } else if (const auto* ret = std::get_if<a::Return>(&raw.node)) {
             if (current_consteval_) {
                 if (!ret->value) return fail<s::Statement>(CompileError::type_mismatch, raw.source);

@@ -1,0 +1,18 @@
+input int sample;
+output int seen;
+int cursor;
+procedure put(into int dst) {
+    cursor = 1 - cursor;
+    yield();
+    dst = 5;
+}
+{
+    int a[2];
+    a[0] = 7;
+    a[1] = 9;
+    cursor = sample;
+    put(a[cursor]);
+    seen = 10 * a[0] + a[1];
+}
+present();
+halt();

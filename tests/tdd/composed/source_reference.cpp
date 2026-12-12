@@ -84,10 +84,10 @@ void int32_boundary_oracle() {
                    "both implementations match hand-computed Int32 result");
 }
 
-void l1_and_l3_oracles() {
+void projection_fault_oracle() {
     auto projection = load("struct Pair { int x; int y; }; output int result; int divisor; "
         "result = Pair { x: 3, y: 1 / divisor }.x;");
-    tt::expect(bool(projection), "L1 program loads independently");
+    tt::expect(bool(projection), "projection program loads independently");
     if (projection) {
         auto source = projection->source.run(1000);
         auto middle = projection->middle.run(1000);
@@ -95,12 +95,15 @@ void l1_and_l3_oracles() {
                    !middle && middle.error() == MidExecutionError::division_by_zero &&
                    projection->source.storage()[0].scalar == 0 &&
                    projection->middle.storage()[0].scalar == 0,
-                   "L1 hand oracle is first divide-by-zero, no target write");
+                   "projection hand oracle is first divide-by-zero, no target write");
     }
+}
+
+void overlap_before_rhs_oracle() {
     auto overlap = load("struct Inputs { int i; int j; int divisor; }; "
         "input Inputs inputs; output int data[2]; "
         "(data[inputs.i], data[inputs.j]) = (1, 1 / inputs.divisor);");
-    tt::expect(bool(overlap), "L3 program loads independently");
+    tt::expect(bool(overlap), "overlap program loads independently");
     if (!overlap) return;
     auto source = overlap->source.run(1000);
     auto middle = overlap->middle.run(1000);
@@ -108,22 +111,22 @@ void l1_and_l3_oracles() {
                !middle && middle.error() == MidExecutionError::target_overlap &&
                overlap->source.storage()[1].elements[0].scalar == 0 &&
                overlap->middle.storage()[1].elements[0].scalar == 0,
-               "L3 hand oracle is overlap before right-side division");
+               "overlap hand oracle is overlap before right-side division");
 }
 
-void l2_short_circuit_oracle() {
+void short_circuit_oracle() {
     auto both = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    tt::expect(bool(both), "L2 program loads independently");
+    tt::expect(bool(both), "short-circuit program loads independently");
     if (!both) return;
     auto red_source = both->source.run(1000);
     auto red_middle = both->middle.run(1000);
     tt::expect(!red_source && red_source.error() == r::Error::divide_by_zero &&
                !red_middle && red_middle.error() == MidExecutionError::division_by_zero,
-               "L2 left construction trap survives in both paths");
+               "short-circuit left construction trap survives in both paths");
     auto safe = load("struct Pair { int x; int y; }; input int divisor; bool result; "
         "result = Pair { x: 0, y: 1 / divisor }.x && (1 / 0); present();");
-    if (!safe) { tt::expect(false, "L2 safe source loads"); return; }
+    if (!safe) { tt::expect(false, "short-circuit safe source loads"); return; }
     tt::expect(bool(safe->source.submit_inputs({{0, r::Value{0, 1}}})) &&
                bool(safe->middle.submit_input(0, facio::compiler::implementations::MidValue{0, 1})),
                "same safe divisor submitted");
@@ -132,13 +135,13 @@ void l2_short_circuit_oracle() {
     tt::expect(green_source && *green_source == r::State::presented &&
                green_middle && *green_middle == MidExecutionState::presented &&
                safe->source.storage()[1].scalar == 0 && safe->middle.storage()[1].scalar == 0,
-               "L2 normal false skips right trap in both paths");
+               "short-circuit normal false skips right trap in both paths");
 }
 
-void l4_and_l5_oracles() {
+void assignment_atomicity_oracle() {
     auto atomic = load("struct Result { int x; int y; }; output Result result; int divisor; "
         "result.x = 1; (result.x,result.y) = (2, 1 / divisor);");
-    tt::expect(bool(atomic), "L4 program loads independently");
+    tt::expect(bool(atomic), "assignment atomicity program loads independently");
     if (atomic) {
         auto source = atomic->source.run(1000);
         auto middle = atomic->middle.run(1000);
@@ -148,25 +151,31 @@ void l4_and_l5_oracles() {
                    atomic->middle.storage()[0].fields[0].second.scalar == 1 &&
                    atomic->source.storage()[0].fields[1].second.scalar == 0 &&
                    atomic->middle.storage()[0].fields[1].second.scalar == 0,
-                   "L4 hand oracle keeps earlier x=1, rejects partial current write");
+                   "assignment atomicity hand oracle keeps earlier x=1, rejects partial current write");
     }
+}
+
+void repeat_snapshot_oracle() {
     auto repeated = load("output int a[3]; a = [1,2,3]; a = [a[0] + 1; 3]; present();");
-    tt::expect(bool(repeated), "L5 program loads independently");
+    tt::expect(bool(repeated), "snapshot program loads independently");
     if (!repeated) return;
     auto source = repeated->source.run(1000);
     auto middle = repeated->middle.run(1000);
     tt::expect(source && *source == r::State::presented &&
                middle && *middle == MidExecutionState::presented,
-               "L5 both publish");
+               "snapshot both publish");
     const auto& left = repeated->source.last_snapshot().outputs[0].second.elements;
     const auto& right = repeated->middle.last_snapshot().outputs[0].second.elements;
     tt::expect(left.size() == 3 && right.size() == 3 &&
                left[0].scalar == 2 && left[1].scalar == 2 && left[2].scalar == 2 &&
                right[0].scalar == 2 && right[1].scalar == 2 && right[2].scalar == 2,
-               "L5 hand oracle is [2,2,2] on both paths");
+               "snapshot hand oracle is [2,2,2] on both paths");
+}
+
+void unpack_snapshot_oracle() {
     auto swap = load("struct Pair { int x; int y; }; output Pair p; "
         "p = Pair { x: 1, y: 2 }; unpack { x:p.y, y:p.x } = p; present();");
-    if (!swap) { tt::expect(false, "L5 unpack source loads independently"); return; }
+    if (!swap) { tt::expect(false, "snapshot unpack source loads independently"); return; }
     auto swapped_source = swap->source.run(1000);
     auto swapped_middle = swap->middle.run(1000);
     const auto& source_fields = swap->source.last_snapshot().outputs[0].second.fields;
@@ -176,13 +185,13 @@ void l4_and_l5_oracles() {
                source_fields.size() == 2 && middle_fields.size() == 2 &&
                source_fields[0].second.scalar == 2 && source_fields[1].second.scalar == 1 &&
                middle_fields[0].second.scalar == 2 && middle_fields[1].second.scalar == 1,
-               "L5 hand oracle swaps fields through one old-value snapshot");
+               "snapshot hand oracle swaps fields through one old-value snapshot");
 }
 
-void l6_and_l7_oracles() {
+void procedure_lifetime_oracle() {
     auto lifecycle = load("output int x; procedure f() { int local = 0; local += 1; "
         "present(); local += 1; x = local; } f(); f(); halt();");
-    tt::expect(bool(lifecycle), "L6 program loads independently");
+    tt::expect(bool(lifecycle), "procedure lifecycle program loads independently");
     if (lifecycle) {
         auto first_source = lifecycle->source.run(1000);
         auto first_mid = lifecycle->middle.run(1000);
@@ -194,10 +203,13 @@ void l6_and_l7_oracles() {
                    second_mid && *second_mid == MidExecutionState::presented &&
                    lifecycle->source.last_snapshot().outputs[0].second.scalar == 2 &&
                    lifecycle->middle.last_snapshot().outputs[0].second.scalar == 2,
-                   "L6 hand oracle keeps local after resume, resets on next call");
+                   "procedure lifecycle hand oracle keeps local after resume, resets on next call");
     }
+}
+
+void dynamic_bounds_oracle() {
     auto bounds = load("input int i; output int data[2]; data[i] = 1;");
-    tt::expect(bool(bounds), "L7 program loads independently");
+    tt::expect(bool(bounds), "dynamic index program loads independently");
     if (!bounds) return;
     tt::expect(bool(bounds->source.submit_inputs({{0, r::Value{0, 2}}})) &&
                bool(bounds->middle.submit_input(0, facio::compiler::implementations::MidValue{0, 2})),
@@ -206,10 +218,13 @@ void l6_and_l7_oracles() {
     auto middle = bounds->middle.run(1000);
     tt::expect(!source && source.error() == r::Error::bounds &&
                !middle && middle.error() == MidExecutionError::array_bounds,
-               "L7 hand oracle is array-specific bounds trap");
+               "dynamic index hand oracle is array-specific bounds trap");
+}
+
+void distinct_field_paths_oracle() {
     auto paths = load("struct Pair { int x; int y; }; input int i; output Pair data[1]; "
         "(data[i].x, data[i].y) = (1,2); present();");
-    if (!paths) { tt::expect(false, "L7 record path source loads independently"); return; }
+    if (!paths) { tt::expect(false, "dynamic index record path source loads independently"); return; }
     auto source_path = paths->source.run(1000);
     auto middle_path = paths->middle.run(1000);
     const auto& source_array = paths->source.last_snapshot().outputs[0].second.elements;
@@ -221,10 +236,10 @@ void l6_and_l7_oracles() {
                source_array[0].fields[1].second.scalar == 2 &&
                middle_array[0].fields[0].second.scalar == 1 &&
                middle_array[0].fields[1].second.scalar == 2,
-               "L7 hand oracle permits distinct fields in the same array element");
+               "dynamic index hand oracle permits distinct fields in the same array element");
 }
 
-void input_and_loop_oracles() {
+void input_version_oracle() {
     auto versions = load("input int direction; output int x; "
         "x = direction; yield(); x = direction; present(); x = direction; present();");
     tt::expect(bool(versions), "input protocol program loads independently");
@@ -252,6 +267,9 @@ void input_and_loop_oracles() {
                    versions->middle.last_snapshot().outputs[0].second.scalar == 2,
                    "second frame uses latest version after present boundary");
     }
+}
+
+void loop_local_reentry_oracle() {
     auto loop = load("output int sum; int i; while (i < 3) { int local = 0; "
         "local += 1; sum += local; i += 1; } present();");
     tt::expect(bool(loop), "loop-local program loads independently");
@@ -270,23 +288,41 @@ template<> struct jh::test::tiny_test::test<"source arithmetic oracle">
     : jh::test::tiny_test::test_definition<"source arithmetic oracle", &tests::arithmetic_oracle> {};
 template<> struct jh::test::tiny_test::test<"source Int32 boundaries">
     : jh::test::tiny_test::test_definition<"source Int32 boundaries", &tests::int32_boundary_oracle> {};
-template<> struct jh::test::tiny_test::test<"source L1 L3 oracle">
-    : jh::test::tiny_test::test_definition<"source L1 L3 oracle", &tests::l1_and_l3_oracles> {};
-template<> struct jh::test::tiny_test::test<"source L2 oracle">
-    : jh::test::tiny_test::test_definition<"source L2 oracle", &tests::l2_short_circuit_oracle> {};
-template<> struct jh::test::tiny_test::test<"source L4 L5 oracle">
-    : jh::test::tiny_test::test_definition<"source L4 L5 oracle", &tests::l4_and_l5_oracles> {};
-template<> struct jh::test::tiny_test::test<"source L6 L7 oracle">
-    : jh::test::tiny_test::test_definition<"source L6 L7 oracle", &tests::l6_and_l7_oracles> {};
-template<> struct jh::test::tiny_test::test<"source input and loop oracle">
-    : jh::test::tiny_test::test_definition<"source input and loop oracle", &tests::input_and_loop_oracles> {};
+template<> struct jh::test::tiny_test::test<"source projection fault oracle">
+    : jh::test::tiny_test::test_definition<"source projection fault oracle", &tests::projection_fault_oracle> {};
+template<> struct jh::test::tiny_test::test<"source overlap before RHS oracle">
+    : jh::test::tiny_test::test_definition<"source overlap before RHS oracle", &tests::overlap_before_rhs_oracle> {};
+template<> struct jh::test::tiny_test::test<"source short-circuit oracle">
+    : jh::test::tiny_test::test_definition<"source short-circuit oracle", &tests::short_circuit_oracle> {};
+template<> struct jh::test::tiny_test::test<"source assignment atomicity oracle">
+    : jh::test::tiny_test::test_definition<"source assignment atomicity oracle", &tests::assignment_atomicity_oracle> {};
+template<> struct jh::test::tiny_test::test<"source repeat snapshot oracle">
+    : jh::test::tiny_test::test_definition<"source repeat snapshot oracle", &tests::repeat_snapshot_oracle> {};
+template<> struct jh::test::tiny_test::test<"source unpack snapshot oracle">
+    : jh::test::tiny_test::test_definition<"source unpack snapshot oracle", &tests::unpack_snapshot_oracle> {};
+template<> struct jh::test::tiny_test::test<"source procedure lifetime oracle">
+    : jh::test::tiny_test::test_definition<"source procedure lifetime oracle", &tests::procedure_lifetime_oracle> {};
+template<> struct jh::test::tiny_test::test<"source dynamic bounds oracle">
+    : jh::test::tiny_test::test_definition<"source dynamic bounds oracle", &tests::dynamic_bounds_oracle> {};
+template<> struct jh::test::tiny_test::test<"source distinct field paths oracle">
+    : jh::test::tiny_test::test_definition<"source distinct field paths oracle", &tests::distinct_field_paths_oracle> {};
+template<> struct jh::test::tiny_test::test<"source input version oracle">
+    : jh::test::tiny_test::test_definition<"source input version oracle", &tests::input_version_oracle> {};
+template<> struct jh::test::tiny_test::test<"source loop local reentry oracle">
+    : jh::test::tiny_test::test_definition<"source loop local reentry oracle", &tests::loop_local_reentry_oracle> {};
 template<> struct jh::test::tiny_test::session<"source reference composed"> :
     jh::test::tiny_test::session_definition<"source reference composed",
         jh::test::tiny_test::test<"source arithmetic oracle">,
         jh::test::tiny_test::test<"source Int32 boundaries">,
-        jh::test::tiny_test::test<"source L1 L3 oracle">,
-        jh::test::tiny_test::test<"source L2 oracle">,
-        jh::test::tiny_test::test<"source L4 L5 oracle">,
-        jh::test::tiny_test::test<"source L6 L7 oracle">,
-        jh::test::tiny_test::test<"source input and loop oracle">> {};
+        jh::test::tiny_test::test<"source projection fault oracle">,
+        jh::test::tiny_test::test<"source overlap before RHS oracle">,
+        jh::test::tiny_test::test<"source short-circuit oracle">,
+        jh::test::tiny_test::test<"source assignment atomicity oracle">,
+        jh::test::tiny_test::test<"source repeat snapshot oracle">,
+        jh::test::tiny_test::test<"source unpack snapshot oracle">,
+        jh::test::tiny_test::test<"source procedure lifetime oracle">,
+        jh::test::tiny_test::test<"source dynamic bounds oracle">,
+        jh::test::tiny_test::test<"source distinct field paths oracle">,
+        jh::test::tiny_test::test<"source input version oracle">,
+        jh::test::tiny_test::test<"source loop local reentry oracle">> {};
 namespace tests { [[maybe_unused]] const tt::session<"source reference composed"> registered{}; }

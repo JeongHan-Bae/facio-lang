@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <limits>
 #include <new>
+#include <utility>
+#include <variant>
 
 namespace facio::compiler::backends::subleq_target {
 namespace {
@@ -120,6 +122,7 @@ OpExecutor::LoadResult OpExecutor::load(o::Program&& program) noexcept {
             result.storage_.push_back(std::move(*initial));
         }
         result.pending_inputs_ = result.storage_;
+        result.borrowed_formals_.resize(result.storage_.size());
         result.values_.resize(result.program_.value_count);
         result.places_.resize(result.program_.place_count);
         result.pc_ = result.program_.entry;
@@ -148,13 +151,16 @@ OpExecutor::submit_inputs(const std::vector<std::pair<o::SymbolId, OpValue>>& in
       catch (...) { return fail<bool>(OpExecutionError::internal_error); }
 }
 
-OpExecutor::RunResult OpExecutor::step() noexcept {
+OpExecutor::RunResult OpExecutor::step() {
     if (pc_ >= program_.operations.size()) return fail<OpExecutionState>(OpExecutionError::invalid_program);
     const auto& node = program_.operations[pc_].node;
     if (const auto* scalar = std::get_if<o::Scalar>(&node)) {
         values_[scalar->out] = OpValue{scalar->type, scalar->value};
     } else if (const auto* root = std::get_if<o::LocateRoot>(&node)) {
-        places_[root->out] = Location{root->root, {}};
+        if (root->root >= borrowed_formals_.size())
+            return fail<OpExecutionState>(OpExecutionError::invalid_program);
+        places_[root->out] = borrowed_formals_[root->root]
+            ? *borrowed_formals_[root->root] : Location{root->root, {}};
     } else if (const auto* field_location = std::get_if<o::LocateField>(&node)) {
         const auto* base = get(field_location->base);
         if (!base) return fail<OpExecutionState>(OpExecutionError::invalid_program);
@@ -311,19 +317,36 @@ OpExecutor::RunResult OpExecutor::step() noexcept {
     } else if (const auto* call = std::get_if<o::Call>(&node)) {
         if (call->procedure >= program_.procedure_entry.size()) return fail<OpExecutionState>(OpExecutionError::invalid_program);
         const auto& params = program_.procedure_parameters[call->procedure];
-        if (params.size() != call->arguments.size()) return fail<OpExecutionState>(OpExecutionError::invalid_program);
-        std::vector<OpValue> args;
-        for (auto id : call->arguments) {
-            const auto* value = get(id);
-            if (!value) return fail<OpExecutionState>(OpExecutionError::invalid_program);
-            args.push_back(*value);
+        if (params.size() != call->bindings.size()) return fail<OpExecutionState>(OpExecutionError::invalid_program);
+        std::vector<std::variant<OpValue, Location>> args;
+        for (const auto& binding : call->bindings) {
+            if (const auto* snapshot = std::get_if<o::SnapshotArgument>(&binding)) {
+                const auto* value = get(snapshot->value);
+                if (!value) return fail<OpExecutionState>(OpExecutionError::invalid_program);
+                args.emplace_back(*value);
+            } else {
+                const auto* location = get(std::get<o::BorrowArgument>(binding).source);
+                if (!location) return fail<OpExecutionState>(OpExecutionError::invalid_program);
+                args.emplace_back(*location);
+            }
         }
-        for (std::size_t i = 0; i < args.size(); ++i) storage_[params[i]] = std::move(args[i]);
-        calls_.push_back({pc_ + 1});
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (params[i] >= storage_.size())
+                return fail<OpExecutionState>(OpExecutionError::invalid_program);
+            if (auto* value = std::get_if<OpValue>(&args[i])) {
+                borrowed_formals_[params[i]].reset();
+                storage_[params[i]] = std::move(*value);
+            } else borrowed_formals_[params[i]] = std::get<Location>(std::move(args[i]));
+        }
+        calls_.push_back({pc_ + 1, call->procedure});
         pc_ = program_.procedure_entry[call->procedure];
         return OpExecutionState::budget_exhausted;
     } else if (std::holds_alternative<o::Return>(node)) {
         if (calls_.empty()) return fail<OpExecutionState>(OpExecutionError::invalid_program);
+        for (const auto parameter :
+             program_.procedure_parameters[calls_.back().callee])
+            if (parameter < borrowed_formals_.size())
+                borrowed_formals_[parameter].reset();
         pc_ = calls_.back().return_pc;
         calls_.pop_back();
         return OpExecutionState::budget_exhausted;

@@ -25,7 +25,7 @@ the Mid IR value or its structured error.
 Real-machine evidence includes an independently
 checked [1,536-entry integer-square-root table](bdd/consteval/sqrt_table.feature) through `facioc` JSON and
 Native Gherkin BDD, folded Int32 wraparound and Reset of static values.
-The [Node WASM static-table test](wasm-node/compiled-images.test.mjs) loads the same Native-compiled image
+The [Node WASM static-table test](wasm-node/consteval-image.test.mjs) loads the same Native-compiled image
 directly, checks every published value against an independent integer square root and verifies Cell-by-Cell Reset.
 The [Breakout Native/WASM Node comparison](wasm-node/cross-runtime.test.mjs) checks complete memory, PC, cycles
 and frames for the game image using the Consteval lookup table. The WASM Runner contains only Runtime code; it does not

@@ -1,0 +1,6 @@
+// Example: publish one integer result, then halt.
+output int reply;
+
+reply = 42; // The answer from The Hitchhiker's Guide to the Galaxy.
+present();
+halt();

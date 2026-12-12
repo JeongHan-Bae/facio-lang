@@ -3,6 +3,7 @@
 #include "op_verifier.hpp"
 
 #include <new>
+#include <variant>
 #include <utility>
 
 namespace facio::compiler::backends::subleq_target {
@@ -50,9 +51,32 @@ jh::meta::expected<MachineLayout, CompileError> build_layout(const o::Program& p
         next += count;
         return true;
     };
-    for (const auto& symbol : program.symbols) {
+    std::vector<bool> has_snapshot(program.symbols.size());
+    std::vector<bool> has_borrow(program.symbols.size());
+    for (const auto& operation : program.operations) {
+        const auto* call = std::get_if<o::Call>(&operation.node);
+        if (!call) continue;
+        if (call->procedure >= program.procedure_parameters.size() ||
+            call->bindings.size() !=
+                program.procedure_parameters[call->procedure].size())
+            return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+        for (std::size_t index = 0; index < call->bindings.size(); ++index) {
+            const auto parameter =
+                program.procedure_parameters[call->procedure][index];
+            if (parameter >= program.symbols.size())
+                return jh::meta::unexpected{CompileError::invalid_semantic_ast};
+            if (std::holds_alternative<o::BorrowArgument>(call->bindings[index]))
+                has_borrow[parameter] = true;
+            else has_snapshot[parameter] = true;
+        }
+    }
+    for (std::size_t id = 0; id < program.symbols.size(); ++id) {
+        const auto& symbol = program.symbols[id];
         std::uint32_t offset = 0;
-        if (!allocate(layout.types[symbol.type.value].cells, offset))
+        const auto width = symbol.kind == o::SymbolKind::parameter &&
+            has_borrow[id] && !has_snapshot[id]
+            ? 0u : layout.types[symbol.type.value].cells;
+        if (!allocate(width, offset))
             return jh::meta::unexpected{CompileError::program_too_large};
         layout.symbols.push_back(offset);
         if (symbol.kind == o::SymbolKind::input || symbol.kind == o::SymbolKind::output) {
@@ -60,6 +84,14 @@ jh::meta::expected<MachineLayout, CompileError> build_layout(const o::Program& p
                 layout.types[symbol.type.value].cells,
                 symbol.kind == o::SymbolKind::input ? "write" : "read"});
         }
+    }
+    layout.formal_binding_addresses.resize(program.symbols.size());
+    for (std::size_t id = 0; id < program.symbols.size(); ++id) {
+        if (!has_borrow[id]) continue;
+        std::uint32_t offset = 0;
+        if (!allocate(1, offset))
+            return jh::meta::unexpected{CompileError::program_too_large};
+        layout.formal_binding_addresses[id] = offset;
     }
     for (auto type : program.value_types) {
         std::uint32_t offset = 0;

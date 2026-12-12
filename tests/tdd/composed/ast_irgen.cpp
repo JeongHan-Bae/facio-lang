@@ -43,10 +43,10 @@ std::optional<h::Program> from_file(const char* path) {
     return from_source(std::string(std::istreambuf_iterator<char>{input}, {}));
 }
 
-void math_review_mapping() {
-    const auto ir = from_file(SUBLEQ_MATH_FIXTURE);
+void aggregate_motion_mapping() {
+    const auto ir = from_file(FACIO_AGGREGATE_MOTION_FIXTURE);
     tt::expect(ir && ir->procedures.size() == 1 && ir->entry.size() == 1,
-               "math review example reaches high IR");
+               "aggregate motion example reaches high IR");
     if (!ir) return;
     bool saw_unpack = false;
     bool saw_parallel = false;
@@ -60,7 +60,7 @@ void math_review_mapping() {
                        "aggregate assignments retain atomic commit policy");
     }
     for (const auto& value : ir->values) saw_record |= std::holds_alternative<h::ConstructRecord>(value.node);
-    tt::expect(saw_unpack && saw_parallel && saw_record, "math review operations stay high-level");
+    tt::expect(saw_unpack && saw_parallel && saw_record, "aggregate motion operations stay high-level");
 }
 
 void breakout_mapping() {
@@ -190,8 +190,8 @@ void consteval_shared_mid_path() {
 }
 }
 
-template<> struct jh::test::tiny_test::test<"math AST IRGen"> :
-    jh::test::tiny_test::test_definition<"math AST IRGen", &tests::math_review_mapping> {};
+template<> struct jh::test::tiny_test::test<"aggregate motion AST IRGen"> :
+    jh::test::tiny_test::test_definition<"aggregate motion AST IRGen", &tests::aggregate_motion_mapping> {};
 template<> struct jh::test::tiny_test::test<"breakout AST IRGen"> :
     jh::test::tiny_test::test_definition<"breakout AST IRGen", &tests::breakout_mapping> {};
 template<> struct jh::test::tiny_test::test<"array and empty AST IRGen"> :
@@ -202,7 +202,7 @@ template<> struct jh::test::tiny_test::test<"consteval shared Mid path"> :
     jh::test::tiny_test::test_definition<"consteval shared Mid path", &tests::consteval_shared_mid_path> {};
 template<> struct jh::test::tiny_test::session<"AST IRGen composed"> :
     jh::test::tiny_test::session_definition<"AST IRGen composed",
-        jh::test::tiny_test::test<"math AST IRGen">,
+        jh::test::tiny_test::test<"aggregate motion AST IRGen">,
         jh::test::tiny_test::test<"breakout AST IRGen">,
         jh::test::tiny_test::test<"array and empty AST IRGen">,
         jh::test::tiny_test::test<"complete construct AST IRGen">,

@@ -1,0 +1,8 @@
+input int sample;
+output int result;
+{
+    const int d = 4;
+    result = sample / d;
+}
+present();
+halt();
