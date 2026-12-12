@@ -18,7 +18,13 @@ export function drawFrame(canvas: HTMLCanvasElement, frame: GameFrame): void {
   context.fillRect(0, 0, width, height);
   context.strokeStyle = '#2b6175';
   context.lineWidth = 2;
-  context.strokeRect(1, 1, width - 2, height - 2);
+  const outline = window.getComputedStyle(canvas);
+  const innerRadius = Math.max(0,
+    parseFloat(outline.borderTopLeftRadius) - parseFloat(outline.borderTopWidth));
+  context.beginPath();
+  context.roundRect(1, 1, width - 2, height - 2,
+    innerRadius * width / canvas.clientWidth);
+  context.stroke();
 
   for (let index = 0; index < frame.bricks.length; ++index) {
     if (frame.bricks[index] !== 1) continue;

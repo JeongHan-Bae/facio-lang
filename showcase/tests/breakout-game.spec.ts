@@ -17,8 +17,10 @@ test('compiled Breakout starts, accepts keyboard input, pauses and restarts', as
     if (!context) throw new Error('Canvas context missing');
     const pixel = (x: number, y: number) => Array.from(context.getImageData(
       Math.round(x * canvas.width / 640), Math.round(y * canvas.height / 480), 1, 1).data);
-    return { brick: pixel(48, 49), paddle: pixel(320, 456), ball: pixel(320, 360) };
+    return { corner: pixel(1, 1), brick: pixel(48, 49),
+      paddle: pixel(320, 456), ball: pixel(320, 360) };
   });
+  expect(initialPixels.corner).toEqual([7, 23, 39, 255]);
   expect(initialPixels.brick).toEqual([87, 197, 175, 255]);
   expect(initialPixels.paddle).toEqual([220, 238, 244, 255]);
   expect(initialPixels.ball).toEqual([255, 222, 138, 255]);
@@ -91,7 +93,27 @@ test('mouse buttons provide the same latched left and right input as arrow keys'
     await expect(game.getByTestId('game-paddle-x')).toHaveText(String(277 * 256));
   });
 
-test('control buttons take clicks before blank-area paddle input', async ({ page }) => {
+test('mouse clicks outside the canvas do not queue paddle input', async ({ page }) => {
+  await page.goto('index.html');
+  const game = page.getByRole('region', { name: 'Breakout game' });
+  await expect(game.getByTestId('game-status')).toHaveText('Ready');
+  const heading = await game.locator('.game-heading h1').boundingBox();
+  if (!heading) throw new Error('game heading missing');
+  const x = heading.x + heading.width / 2;
+  const y = heading.y + heading.height / 2;
+  for (const button of ['left', 'right'] as const) {
+    await page.mouse.click(x, y, { button });
+    await page.keyboard.press('Space');
+    await expect.poll(async () => Number(await game.getByTestId('game-frame-id').textContent()))
+      .toBeGreaterThan(2);
+    await page.keyboard.press('Space');
+    await expect(game.getByTestId('game-paddle-x')).toHaveText(String(272 * 256));
+    await page.keyboard.press('Enter');
+    await expect(game.getByTestId('game-paddle-x')).toHaveText(String(272 * 256));
+  }
+});
+
+test('control and repository clicks do not steer the paddle', async ({ page }) => {
   await page.goto('index.html');
   const game = page.getByRole('region', { name: 'Breakout game' });
   await expect(game.getByTestId('game-status')).toHaveText('Ready');
@@ -163,6 +185,91 @@ test('desktop game layout recalculates as one centered unit on resize', async ({
   expect(Math.abs(narrow.margins[0] - narrow.margins[1])).toBeLessThan(2);
   expect(narrow.backgroundHeight).toBeGreaterThanOrEqual(narrow.viewportHeight);
 });
+
+test('portrait layout places the repository link, board and icon controls in one fitted column',
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('index.html');
+    const game = page.getByRole('region', { name: 'Breakout game' });
+    await expect(game.getByTestId('game-status')).toHaveText('Ready');
+    const measure = () => page.evaluate(() => {
+      const rect = (element: Element | null) => {
+        const bounds = element?.getBoundingClientRect();
+        if (!bounds) throw new Error('portrait game layout missing');
+        return { left: bounds.left, right: bounds.right, top: bounds.top,
+          bottom: bounds.bottom, width: bounds.width, height: bounds.height };
+      };
+      const panel = rect(document.querySelector('.game-panel'));
+      const github = rect(document.querySelector('.github-link'));
+      const board = rect(document.querySelector('canvas'));
+      const buttons = Array.from(document.querySelectorAll('.game-keymap button'))
+        .map(rect);
+      if (buttons.length !== 4) throw new Error('portrait controls missing');
+      return {
+        panel, github, board, buttons,
+        viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        scrollHeight: document.documentElement.scrollHeight,
+      };
+    });
+    const portrait = await measure();
+    expect(portrait.github.bottom).toBeLessThan(portrait.board.top);
+    expect(portrait.board.bottom).toBeLessThan(portrait.buttons[0].top);
+    expect(portrait.buttons[0].top).toBe(portrait.buttons[1].top);
+    expect(portrait.buttons[2].top).toBe(portrait.buttons[3].top);
+    expect(portrait.buttons[2].top).toBeGreaterThan(portrait.buttons[0].bottom);
+    expect(Math.abs((portrait.buttons[0].left + portrait.buttons[1].right) / 2 -
+      (portrait.board.left + portrait.board.right) / 2)).toBeLessThan(2);
+    expect(portrait.buttons[0].width).toBeLessThan(portrait.board.width / 3);
+    expect(Math.abs(portrait.buttons[0].width / portrait.buttons[0].height - 2)).toBeLessThan(0.02);
+    expect(Math.abs(portrait.panel.left -
+      (portrait.viewportWidth - portrait.panel.right))).toBeLessThan(2);
+    expect(portrait.scrollWidth).toBeLessThanOrEqual(portrait.viewportWidth);
+    expect(portrait.scrollHeight).toBeLessThanOrEqual(portrait.viewportHeight);
+    await expect(game.locator('.game-keymap > div > span').first()).toBeHidden();
+    await expect(game.locator('.game-portrait-icon').first()).toBeVisible();
+    await game.getByRole('button', { name: 'Move left' }).dispatchEvent('pointerdown',
+      { pointerType: 'touch', button: 0, bubbles: true });
+    await expect(game.getByTestId('game-paddle-x')).toHaveText(String(267 * 256));
+    await game.getByRole('button', { name: 'Start or pause' }).click();
+    await expect(game.getByTestId('game-status')).toHaveText('Playing');
+    await game.getByRole('button', { name: 'Reset game' }).click();
+    await expect(game.getByTestId('game-status')).toHaveText('Ready');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect.poll(async () => (await measure()).board.width).toBeLessThan(portrait.board.width);
+    const compact = await measure();
+    expect(compact.panel.bottom).toBeLessThanOrEqual(compact.viewportHeight);
+    expect(compact.scrollHeight).toBeLessThanOrEqual(compact.viewportHeight);
+    expect(Math.abs(compact.buttons[0].width / compact.buttons[0].height - 2)).toBeLessThan(0.02);
+  });
+
+test('device mode switches after loading recalculate against the CSS viewport',
+  async ({ page }) => {
+    await page.goto('index.html');
+    const game = page.getByRole('region', { name: 'Breakout game' });
+    await expect(game.getByTestId('game-status')).toHaveText('Ready');
+    const device = await page.context().newCDPSession(page);
+    await device.send('Emulation.setDeviceMetricsOverride', {
+      width: 375, height: 667, deviceScaleFactor: 2, mobile: true,
+    });
+    await expect(game).toHaveClass(/game-panel--portrait/);
+    await expect.poll(() => page.evaluate(() => {
+      const board = document.querySelector('canvas')?.getBoundingClientRect();
+      const github = document.querySelector('.github-link')?.getBoundingClientRect();
+      if (!board || !github) throw new Error('game layout missing');
+      return board.right <= document.documentElement.clientWidth &&
+        github.right <= document.documentElement.clientWidth &&
+        board.bottom <= document.documentElement.clientHeight;
+    })).toBe(true);
+    await device.send('Emulation.clearDeviceMetricsOverride');
+    await expect(game).not.toHaveClass(/game-panel--portrait/);
+    await expect.poll(() => page.evaluate(() => {
+      const board = document.querySelector('canvas')?.getBoundingClientRect();
+      const side = document.querySelector('.game-sidebar')?.getBoundingClientRect();
+      return Boolean(board && side && side.left > board.right &&
+        side.right <= document.documentElement.clientWidth);
+    })).toBe(true);
+  });
 
 test('vertical travel beside cleared columns publishes each tick without a skipped display interval',
   async ({ page }) => {

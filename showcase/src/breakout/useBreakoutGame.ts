@@ -211,19 +211,21 @@ export function useBreakoutGame() {
     loading: 'Loading', ready: 'Ready', playing: 'Playing', paused: 'Paused',
     won: 'WIN', lost: 'LOSE', error: 'Error',
   };
-  const mouseDown = (event: ReactPointerEvent<HTMLElement>) => {
+  const canvasMouseDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 2)) return;
-    if (event.target instanceof Element && event.target.closest('button, a')) return;
     event.preventDefault();
     inputRef.current.mouseDown(event.button === 0 ? -1 : 1, phase === 'ready');
   };
   const directionButtonDown = (event: ReactPointerEvent<HTMLButtonElement>,
                                direction: -1 | 1) => {
-    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.button !== 0) return;
     event.stopPropagation();
-    inputRef.current.buttonDown(direction, phase === 'ready');
+    if (event.pointerType === 'mouse')
+      inputRef.current.buttonDown(direction, phase === 'ready');
+    else
+      inputRef.current.tap(direction);
   };
   const queueDirectionTap = (direction: -1 | 1) => inputRef.current.tap(direction);
-  return { canvasRef, layout, phase, frame, message, phaseLabel, mouseDown,
+  return { canvasRef, layout, phase, frame, message, phaseLabel, canvasMouseDown,
     directionButtonDown, queueDirectionTap, toggle, reset };
 }

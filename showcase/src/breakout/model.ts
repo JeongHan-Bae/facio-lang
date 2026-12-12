@@ -31,6 +31,9 @@ export type GameFrame = {
 
 export type Machine = { vm: WasmModule; program: ProgramImage };
 export type Layout = {
+  portrait: boolean;
+  panelWidth: number;
+  panelHeight: number;
   boardWidth: number;
   boardHeight: number;
   sidebarWidth: number;

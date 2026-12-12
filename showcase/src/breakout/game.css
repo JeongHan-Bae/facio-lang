@@ -29,4 +29,18 @@
 .game-keymap button { display: inline-grid; place-items: center; padding: 4px 10px; border: 1px solid var(--border-key); border-radius: 7px; color: var(--text-key); background: var(--surface-key); font: inherit; font-weight: 700; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
 .game-keymap button:hover, .game-keymap button:focus-visible { color: var(--text-key-hover); background: var(--surface-key-hover); border-color: var(--border-key-hover); }
 .game-keymap small { display: block; color: var(--text-key-help); }
+.game-portrait-icon { display: none; }
+.game-panel--portrait { grid-template-areas: "header" "stage" "controls"; align-items: stretch; }
+.game-panel--portrait .game-sidebar { display: contents; }
+.game-panel--portrait .game-heading { grid-area: header; }
+.game-panel--portrait .game-brand-row { justify-content: flex-end; }
+.game-panel--portrait .game-heading h1,
+.game-panel--portrait .game-brand-row .eyebrow,
+.game-panel--portrait .game-state,
+.game-panel--portrait .game-keymap > div > span,
+.game-panel--portrait .game-desktop-key { display: none; }
+.game-panel--portrait .game-keymap { position: static; grid-area: controls; justify-self: center; }
+.game-panel--portrait .game-keymap > div { display: contents; }
+.game-panel--portrait .game-keymap button { font-size: 2.7em; padding: 0; touch-action: none; }
+.game-panel--portrait .game-portrait-icon { display: block; width: 1em; height: 1em; }
 .game-test-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
